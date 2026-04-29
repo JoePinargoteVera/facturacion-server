@@ -1,0 +1,60 @@
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Third Party Services
+    |--------------------------------------------------------------------------
+    |
+    | This file is for storing the credentials for third party services such
+    | as Mailgun, Postmark, AWS and more. This file provides the de facto
+    | location for this type of information, allowing packages to have
+    | a conventional file to locate the various service credentials.
+    |
+    */
+
+    'postmark' => [
+        'key' => env('POSTMARK_API_KEY'),
+    ],
+
+    'resend' => [
+        'key' => env('RESEND_API_KEY'),
+    ],
+
+    'ses' => [
+        'key' => env('AWS_ACCESS_KEY_ID'),
+        'secret' => env('AWS_SECRET_ACCESS_KEY'),
+        'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
+    ],
+
+    'slack' => [
+        'notifications' => [
+            'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
+            'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
+        ],
+    ],
+
+    'sri' => [
+        'wsdl_recepcion' => env('SRI_WSDL_RECEPCION'),
+        'wsdl_autorizacion' => env('SRI_WSDL_AUTORIZACION'),
+        'emission_type' => env('SRI_EMISSION_TYPE', '1'),
+        'obligado_contabilidad' => env('SRI_OBLIGADO_CONTABILIDAD', 'NO'),
+        'default_payment_code' => env('SRI_DEFAULT_PAYMENT_CODE', '01'),
+        'authorization_attempts' => (int) env('SRI_AUTHORIZATION_ATTEMPTS', 5),
+        'authorization_wait_ms' => (int) env('SRI_AUTHORIZATION_WAIT_MS', 1500),
+        'soap_connection_timeout' => (int) env('SRI_SOAP_CONNECTION_TIMEOUT', 15),
+    ],
+
+    'xml_signer' => [
+        'url' => env('XML_SIGNER_URL', 'http://localhost:8081'),
+        'timeout' => (int) env('XML_SIGNER_TIMEOUT', 20),
+        'connect_timeout' => (int) env('XML_SIGNER_CONNECT_TIMEOUT', 5),
+        'retries' => (int) env('XML_SIGNER_RETRIES', 2),
+        'retry_sleep_ms' => (int) env('XML_SIGNER_RETRY_SLEEP_MS', 300),
+        'token' => env('XML_SIGNER_TOKEN'),
+        'request_crypto_enabled' => filter_var(env('XML_SIGNER_REQUEST_CRYPTO_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'request_crypto_secret_base64' => env('XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64'),
+    ],
+
+];
