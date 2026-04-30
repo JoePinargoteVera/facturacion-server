@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\Category\CreateCategoryAction;
+use App\Http\Requests\Category\StoreCategoryRequest;
 use App\Models\Category;
-use App\Http\Requests\StorecategoriesRequest;
-use App\Http\Requests\UpdatecategoriesRequest;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 
-class CategoriesController extends Controller
+class CategoryController extends Controller
 {
     /**
      * Display a listing of the resource.
@@ -41,18 +41,13 @@ class CategoriesController extends Controller
     /**
      * Show the form for creating a new resource.
      */
-    public function create(Request $request)
+    public function create(StoreCategoryRequest $request, CreateCategoryAction $action)
     {
-        $request->validate([
-            'name' => 'required|string|unique:categories,name',
-            'descripcion' => 'required|string'
-        ]);
+
         try {
             DB::beginTransaction();
-            $category = Category::create([
-                'name' => $request->name,
-                'description' => $request->description
-            ]);
+            $data = $request->validated();
+            $category = $action->execute($data);
 
             DB::commit();
             return response()->json([
@@ -68,14 +63,6 @@ class CategoriesController extends Controller
                 'response' => Response::HTTP_INTERNAL_SERVER_ERROR
             ]);
         }
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StorecategoriesRequest $request)
-    {
-        //
     }
 
     /**
@@ -169,6 +156,15 @@ class CategoriesController extends Controller
                 'response'=>Response::HTTP_INTERNAL_SERVER_ERROR
             ]);
         }
+    }
+
+    private function serializeCategory(Category $category): array
+    {
+        return [
+            'id' => $category->id,
+            'name' => $category->name,
+            'description' => $category->description
+        ];
     }
 
 

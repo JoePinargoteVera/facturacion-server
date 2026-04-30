@@ -3,9 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Billing\CreateCompanyAction;
-use App\Http\Requests\StoreCompanyRequest;
-use App\Http\Requests\UpdateCompanyRequest;
+use App\Actions\Company\UpdateCompanyAction;
+use App\Http\Requests\Company\StoreCompanyRequest;
+use App\Http\Requests\Company\UpdateCompanyRequest;
 use App\Models\Company;
+use App\Support\ApiResponse;
+use App\support\SerializedData;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 
@@ -13,25 +17,12 @@ class CompanyController extends Controller
 {
     public function create(StoreCompanyRequest $request, CreateCompanyAction $action)
     {
-        try {
-            DB::beginTransaction();
-            $data = $request->validated();
 
+            $data = $request->validated();
             $company = $action->execute($data);
 
-            DB::commit();
-            return response()->json([
-                'message' => 'Compañía creada.',
-                'data' => $this->serializeCompany($company),
-            ], 201);
-        } catch (\Throwable $th) {
-            DB::rollBack();
-            return response()->json([
-                'message' => 'No se pudo crear la compañía.',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR,
-            ], 500);
-        }
+            return ApiResponse::success('compañia creada con exito', SerializedData::serializeCompany($company));
+
     }
 
     public function index()
@@ -39,64 +30,49 @@ class CompanyController extends Controller
         $items = Company::query()
             ->orderBy('name')
             ->get()
-            ->map(fn(Company $company) => $this->serializeCompany($company));
+            ->map(fn(Company $company) => SerializedData::serializeCompany($company));
 
-        return response()->json(['data' => $items]);
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreCompanyRequest $request)
-    {
-        //
+        return ApiResponse::success('Compañias obtenidas con exito', $items, Response::HTTP_OK);
     }
 
     /**
      * Display the specified resource.
      */
-    public function show(Company $companies)
+    public function show(mixed $id)
     {
-        //
+        $company = Company::findOrFail($id);
+
+        return ApiResponse::success('Compañia obtenida con exito', SerializedData::serializeCompany($company), Response::HTTP_OK);
     }
 
     /**
      * Show the form for editing the specified resource.
      */
-    public function edit(Company $companies)
+    public function edit(UpdateCompanyRequest $request, UpdateCompanyAction $action, mixed $id)
     {
-        //
+        $data = $request->validated();
+
+
+        $company = Company::findOrFail($id);
+        $company = $action->execute($company, $data);
+
+
+        return ApiResponse::success('compañia actualizada con exito', SerializedData::serializeCompany($company));
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateCompanyRequest $request, Company $companies)
-    {
-        //
-    }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Company $companies)
+    public function softDelete(mixed $id)
     {
-        //
+
+
+            $compañia = Company::find($id);
+            $compañia->updateOrFail('active', false);
+
+            return ApiResponse::success('compañia eliminada con exito');
+
     }
 
-    private function serializeCompany(Company $company): array
-    {
-        return [
-            'id' => $company->id,
-            'name' => $company->name,
-            'trade_name' => $company->trade_name,
-            'ruc' => $company->ruc,
-            'email' => $company->email,
-            'phone' => $company->phone,
-            'address' => $company->address,
-            'environment' => $company->environment,
-            'created_at' => optional($company->created_at)->toDateTimeString(),
-            'updated_at' => optional($company->updated_at)->toDateTimeString(),
-        ];
-    }
 }

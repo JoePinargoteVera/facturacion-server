@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
-use App\Http\Requests\StoreProductsRequest;
-use App\Http\Requests\UpdateProductsRequest;
+use App\Http\Requests\Product\StoreProductRequest;
+use App\Http\Requests\Product\UpdateProductRequest;
+use App\Support\ApiResponse;
+use App\support\SerializedData;
 
 class ProductsController extends Controller
 {
@@ -13,7 +15,12 @@ class ProductsController extends Controller
      */
     public function index()
     {
-        //
+        $products = Product::query()
+            ->orderBy('name')
+            ->get()
+            ->map(fn(Product $products) => SerializedData::serializeProduct($products));
+
+        return ApiResponse::success('Productos obtenidos con exito', $products);
     }
 
     /**
@@ -27,7 +34,7 @@ class ProductsController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(StoreProductsRequest $request)
+    public function store(StoreProductRequest $request)
     {
         //
     }
@@ -51,7 +58,7 @@ class ProductsController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(UpdateProductsRequest $request, Product $products)
+    public function update(UpdateProductRequest $request, Product $products)
     {
         //
     }

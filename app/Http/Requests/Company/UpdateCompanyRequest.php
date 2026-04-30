@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Requests;
+namespace App\Http\Requests\Company;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,7 +12,7 @@ class UpdateCompanyRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return false;
+        return true;
     }
 
     /**
@@ -23,13 +23,13 @@ class UpdateCompanyRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['nullable', 'string', 'max:255'],
-            'trade_name' => ['nullable', 'string', 'max:255'],
-            'ruc' => ['nullable', 'string', 'size:13', 'unique:companies,ruc'],
-            'email' => ['nullable', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
-            'address' => ['nullable', 'string', 'max:1000'],
-            'environment' => ['nullable', 'in:test,prod'],
+            'name' => ['sometimes','nullable', 'string', 'max:255'],
+            'trade_name' => ['sometimes','nullable', 'string', 'max:255'],
+            'ruc' => ['sometimes','nullable', 'string', 'size:13', 'unique:companies,ruc'],
+            'email' => ['sometimes','nullable', 'email', 'max:255'],
+            'phone' => ['sometimes','nullable', 'string', 'max:50'],
+            'address' => ['sometimes','nullable', 'string', 'max:1000'],
+            'environment' => ['sometimes','nullable', 'in:test,prod'],
         ];
     }
 }

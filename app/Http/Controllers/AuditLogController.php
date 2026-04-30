@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AuditLogs;
-use App\Http\Requests\StoreAuditLogsRequest;
-use App\Http\Requests\UpdateAuditLogsRequest;
+use App\Models\AuditLog;
+use App\Http\Requests\StoreAuditLogRequest;
+use App\Http\Requests\UpdateAuditLogRequest;
+use Illuminate\Http\Response;
 
 class AuditLogsController extends Controller
 {
@@ -13,7 +14,20 @@ class AuditLogsController extends Controller
      */
     public function index()
     {
-        //
+        try {
+            $auditLog = AuditLog::all();
+            return response()->json([
+                'data' => $auditLog,
+                'message' => 'los logs de auditoria se han obtenido correctamente',
+                'response' => Response::HTTP_OK
+            ]);
+        } catch (\Throwable $th) {
+            return response()->json([
+                'message' => 'Error al obtener los logs de auditoria',
+                'error' => $th->getMessage(),
+                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
     }
 
     /**
@@ -27,7 +41,7 @@ class AuditLogsController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(StoreAuditLogsRequest $request)
+    public function store(StoreAuditLogRequest $request)
     {
         //
     }
@@ -35,7 +49,7 @@ class AuditLogsController extends Controller
     /**
      * Display the specified resource.
      */
-    public function show(AuditLogs $auditLogs)
+    public function show(AuditLog $auditLogs)
     {
         //
     }
@@ -43,7 +57,7 @@ class AuditLogsController extends Controller
     /**
      * Show the form for editing the specified resource.
      */
-    public function edit(AuditLogs $auditLogs)
+    public function edit(AuditLog $auditLogs)
     {
         //
     }
@@ -51,7 +65,7 @@ class AuditLogsController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(UpdateAuditLogsRequest $request, AuditLogs $auditLogs)
+    public function update(UpdateAuditLogRequest $request, AuditLog $auditLogs)
     {
         //
     }
@@ -59,7 +73,7 @@ class AuditLogsController extends Controller
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(AuditLogs $auditLogs)
+    public function destroy(AuditLog $auditLogs)
     {
         //
     }

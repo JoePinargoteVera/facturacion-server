@@ -15,6 +15,17 @@ class Company extends Model
 
     protected $keyType = 'string';
 
+    protected $fillable = [
+        'id',
+        'name',
+        'trade_name',
+        'ruc',
+        'email',
+        'phone',
+        'address',
+        'environment',
+    ];
+
     protected $guarded = [];
 
     public function documents(): HasMany
