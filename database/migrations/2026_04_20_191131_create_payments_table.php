@@ -21,7 +21,6 @@ return new class extends Migration
 
             $table->text('reference')->nullable();
             $table->timestamp('payment_date')->useCurrent();
-            $table->boolean('active')->default(true);
 
             $table->timestamps();
 

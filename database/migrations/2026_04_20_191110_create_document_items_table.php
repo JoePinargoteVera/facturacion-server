@@ -25,7 +25,6 @@ return new class extends Migration
             $table->uuid('tax_id')->nullable();
 
             $table->decimal('subtotal', 12, 2);
-            $table->boolean('active')->default(true);
 
             $table->timestamps();
 

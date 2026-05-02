@@ -15,7 +15,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('company_id');
 
-            $table->string('type');
+            $table->enum('type', ['invoice', 'credit_note', 'debit_note'])->default('invoice');
             $table->string('number');
             $table->string('access_key')->nullable();
 
@@ -34,7 +34,6 @@ return new class extends Migration
             $table->json('sri_response')->nullable();
             $table->timestamp('sri_authorization_date')->nullable();
 
-            $table->boolean('active')->default(true);
 
             $table->timestamps();
 

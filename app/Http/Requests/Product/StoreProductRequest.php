@@ -23,26 +23,21 @@ class StoreProductRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => 'required|string|max:255',
-            'description' => 'nullable|string',
-            'sku' => 'nullable|string|max:255|unique:products',
-            'category_id' => 'nullable|uuid|exists:categories,id',
-            'price' => 'nullable|numeric|min:0',
-            'cost' => 'nullable|numeric|min:0',
-            'is_service' => 'boolean|default:false',
-            'active' => 'boolean|default:true',
+            'name' => ['required','string','max:255','unique:products'],
+            'description' => ['nullable','string'],
+            'sku' => ['nullable','string','max:255','unique:products'],
+            'category_id' => ['nullable','uuid','exists:categories,id'],
+            'price' => ['nullable','numeric','min:0'],
+            'cost' => ['nullable','numeric','min:0'],
+            'is_service' => ['boolean','default:false'],
+            'active' => ['boolean','default:true'],
         ];
     }
 
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre del producto es requerido.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
-            'sku.unique' => 'El SKU ya existe.',
-            'category_id.exists' => 'La categoría seleccionada no existe.',
-            'price.numeric' => 'El precio debe ser un número.',
-            'cost.numeric' => 'El costo debe ser un número.',
-        ];
-    }
+    // public function messages(): array
+    // {
+    //     return [
+
+    //     ]
+    // }
 }

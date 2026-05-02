@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\CategoryController;
@@ -33,7 +34,7 @@ Route::prefix('setup')->group(function () {
 Route::prefix('auth')->group(function () {
     Route::post('register', [AuthController::class, 'register']);
     Route::post('login', [AuthController::class, 'login']);
-    Route::post('logout', [AuthController::class, 'logout']);
+    Route::post('logout', [AuthController::class, 'logout'])->middleware('jwt');
     Route::post('refresh', [AuthController::class, 'refresh']);
 });
 
@@ -71,10 +72,14 @@ Route::prefix('company')->group(function () {
 
 Route::prefix('products')->group(function () {
     Route::get('/', [ProductController::class, 'index']);
-    Route::post('/', [ProductController::class, 'store']);
+    Route::post('/', [ProductController::class, 'create']);
     Route::get('/{id}', [ProductController::class, 'show']);
-    Route::put('/{id}', [ProductController::class, 'update']);
-    Route::delete('/{id}', [ProductController::class, 'destroy']);
+    Route::put('/{id}', [ProductController::class, 'edit']);
+    Route::delete('/{id}', [ProductController::class, 'softDelete']);
+});
+
+Route::prefix('logs')->group(function(){
+    Route::get('/', [AuditLogController::class, 'index']);
 });
 
 Route::prefix('invoices')->group(function () {

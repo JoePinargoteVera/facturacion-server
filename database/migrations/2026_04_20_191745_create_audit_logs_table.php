@@ -21,7 +21,10 @@ return new class extends Migration
 
             $table->json('old_data')->nullable();
             $table->json('new_data')->nullable();
-            $table->boolean('active')->default(true);
+
+
+            $table->ipAddress('ip')->nullable();
+            $table->text('user_agent')->nullable();
 
             $table->timestamps();
 

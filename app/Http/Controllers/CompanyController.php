@@ -51,7 +51,8 @@ class CompanyController extends Controller
     public function edit(UpdateCompanyRequest $request, UpdateCompanyAction $action, mixed $id)
     {
         $data = $request->validated();
-
+        // dd($data);
+        // dd($request->all());
 
         $company = Company::findOrFail($id);
         $company = $action->execute($company, $data);

@@ -11,18 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('stocks', function (Blueprint $table) {
+        Schema::create('product_costs', function (Blueprint $table) {
             $table->uuid('id')->primary();
+
             $table->uuid('product_id');
-            $table->uuid('warehouse_id');
 
-            $table->decimal('quantity', 12, 2)->default(0);
-            $table->boolean('active')->default(true);
+            $table->decimal('cost', 12, 2);
 
-            $table->unique(['product_id', 'warehouse_id']);
+            $table->timestamp('effective_from')->nullable();
+            $table->timestamps();
 
             $table->foreign('product_id')->references('id')->on('products')->cascadeOnDelete();
-            $table->foreign('warehouse_id')->references('id')->on('warehouses')->cascadeOnDelete();
         });
     }
 
@@ -31,6 +30,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('stocks');
+        Schema::dropIfExists('product_costs');
     }
 };

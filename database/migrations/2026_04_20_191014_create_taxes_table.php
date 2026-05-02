@@ -19,7 +19,6 @@ return new class extends Migration
             $table->decimal('percentage', 5, 2);
             $table->string('sri_code')->nullable();
 
-            $table->boolean('is_active')->default(true);
             $table->boolean('active')->default(true);
 
             $table->timestamps();

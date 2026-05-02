@@ -26,25 +26,15 @@ class UpdateProductRequest extends FormRequest
 
         return [
             'name' => 'sometimes|required|string|max:255',
-            'description' => 'nullable|string',
-            'sku' => 'nullable|string|max:255|unique:products,sku,' . $productId,
-            'category_id' => 'nullable|uuid|exists:categories,id',
-            'price' => 'nullable|numeric|min:0',
-            'cost' => 'nullable|numeric|min:0',
-            'is_service' => 'boolean',
-            'active' => 'boolean',
+            'description' => 'sometimes|nullable|string',
+            'sku' => 'sometimes|nullable|string|max:255|unique:products,sku,' . $productId,
+            'category_id' => 'sometimes|nullable|uuid|exists:categories,id',
+            'price' => 'sometimes|nullable|numeric|min:0',
+            'cost' => 'sometimes|nullable|numeric|min:0',
+            'is_service' => 'sometimes|boolean',
+            'active' => 'sometimes|boolean',
         ];
     }
 
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre del producto es requerido.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
-            'sku.unique' => 'El SKU ya existe.',
-            'category_id.exists' => 'La categoría seleccionada no existe.',
-            'price.numeric' => 'El precio debe ser un número.',
-            'cost.numeric' => 'El costo debe ser un número.',
-        ];
-    }
+
 }

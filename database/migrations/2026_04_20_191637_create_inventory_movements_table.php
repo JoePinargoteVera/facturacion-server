@@ -15,14 +15,17 @@ return new class extends Migration
             $table->uuid('id')->primary();
 
             $table->uuid('product_id');
-            $table->uuid('warehouse_id');
+            $table->uuid('warehouse_id')->nullable();
 
-            $table->string('type'); // in | out
+            $table->enum('type', ['in', 'out', 'adjustment']); // in | out | adjustment
             $table->decimal('quantity', 12, 2);
-            $table->boolean('active')->default(true);
 
-            $table->text('reference')->nullable();
+            $table->string('reason')->nullable();
 
+            $table->uuid('reference_id')->nullable();
+            $table->string('reference_type')->nullable();
+
+            $table->timestamps('movement_date')->default(now());
             $table->timestamps();
 
             $table->foreign('product_id')->references('id')->on('products')->cascadeOnDelete();

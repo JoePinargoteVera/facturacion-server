@@ -2,13 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\Product\CreateProductAction;
+use App\Actions\Product\UpdateProductAction;
 use App\Models\Product;
 use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Support\ApiResponse;
 use App\support\SerializedData;
 
-class ProductsController extends Controller
+class ProductController extends Controller
 {
     /**
      * Display a listing of the resource.
@@ -26,48 +28,48 @@ class ProductsController extends Controller
     /**
      * Show the form for creating a new resource.
      */
-    public function create()
+    public function create(StoreProductRequest $request, CreateProductAction $action)
     {
-        //
-    }
+        $data = $request->validated();
+        $product = $action->execute($data);
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreProductRequest $request)
-    {
-        //
+        return ApiResponse::success('Producto creado con exito', SerializedData::serializeProduct($product));
     }
 
     /**
      * Display the specified resource.
      */
-    public function show(Product $products)
+    public function show(mixed $id)
     {
-        //
+        $product = Product::findOrFail($id);
+
+        return ApiResponse::success('producto obtenido con exito', SerializedData::serializeProduct($product));
     }
 
     /**
      * Show the form for editing the specified resource.
      */
-    public function edit(Product $products)
+    public function edit(UpdateProductRequest $request, UpdateProductAction $action, mixed $id)
     {
-        //
+        $data = $request->validated();
+        $product = Product::findOrFail($id);
+        $updatedProduct = $action->execute($product, $data);
+
+        return ApiResponse::success('Producto actualizado con exito', SerializedData::serializeProduct($updatedProduct));
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateProductRequest $request, Product $products)
-    {
-        //
-    }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Product $products)
+    public function softDelete(mixed $id)
     {
-        //
+        $product = Product::findOrFail($id);
+
+        $product::Update([
+            'is_active' => false
+        ]);
+
+        return ApiResponse::success('Producto eliminadocon exito');
     }
 }

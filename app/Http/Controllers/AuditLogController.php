@@ -7,7 +7,7 @@ use App\Http\Requests\StoreAuditLogRequest;
 use App\Http\Requests\UpdateAuditLogRequest;
 use Illuminate\Http\Response;
 
-class AuditLogsController extends Controller
+class AuditLogController extends Controller
 {
     /**
      * Display a listing of the resource.
@@ -30,51 +30,13 @@ class AuditLogsController extends Controller
         }
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
-    {
-        //
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreAuditLogRequest $request)
-    {
-        //
-    }
 
     /**
      * Display the specified resource.
      */
-    public function show(AuditLog $auditLogs)
+    public function show($table, $id)
     {
-        //
+
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(AuditLog $auditLogs)
-    {
-        //
-    }
-
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateAuditLogRequest $request, AuditLog $auditLogs)
-    {
-        //
-    }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy(AuditLog $auditLogs)
-    {
-        //
-    }
 }

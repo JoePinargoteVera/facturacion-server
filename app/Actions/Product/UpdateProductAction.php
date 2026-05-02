@@ -3,23 +3,39 @@
 namespace App\Actions\Product;
 
 use App\Models\Product;
+use App\Models\ProductCost;
+use App\Models\ProductPrice;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class UpdateProductAction
 {
     public function execute(Product $product, array $data): Model
     {
-        $product->update([
-            'name' => $data['name'] ?? $product->name,
-            'description' => $data['description'] ?? $product->description,
-            'sku' => $data['sku'] ?? $product->sku,
-            'category_id' => $data['category_id'] ?? $product->category_id,
-            'price' => $data['price'] ?? $product->price,
-            'cost' => $data['cost'] ?? $product->cost,
-            'is_service' => $data['is_service'] ?? $product->is_service,
-            'active' => $data['active'] ?? $product->active,
-        ]);
+        return DB::transaction(function () use ($product, $data) {
+            $product->fill($data);
+            $product->save();
 
-        return $product;
+            if (isset($data['price'])) {
+                ProductPrice::create([
+                    'product_id' => $product->id,
+                    'price' => $data['price'],
+                    'type' => $data['price_type'],
+                    'starts_at' => $data['price_starts_at'],
+                    'ends_at' => $data['ends_at'],
+                    'currency' => $data['currency']
+                ]);
+            }
+
+            if (isset($data['cost'])) {
+                ProductCost::create([
+                    'product_id' => $product->id,
+                    'cost' => $data['cost'],
+                    'effective_from' => $data['effective_from']
+                ]);
+            }
+
+            return $product;
+        });
     }
 }

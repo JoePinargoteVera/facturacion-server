@@ -15,10 +15,10 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('company_id');
 
-            $table->string('type'); // customer | supplier
+            $table->enum('type', ['customer', 'supplier'])->default('customer'); // customer | supplier
 
             $table->string('name');
-            $table->string('identification_type')->nullable();
+            $table->enum('identification_type', ['ci', 'passport', 'ruc'])->default('ci');
             $table->string('identification')->nullable();
 
             $table->string('email')->nullable();

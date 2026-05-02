@@ -2,7 +2,6 @@
 
 namespace App\Actions\Company;
 
-use App\Actions\BaseAction;
 use App\Models\Company;
 use Illuminate\Support\Facades\DB;
 
@@ -15,7 +14,7 @@ class UpdateCompanyAction
 
             $company->save();
 
-            // dd($company);
+            // dd($data);
 
             return $company;
         });
