@@ -25,25 +25,14 @@ class UpdatePartnerRequest extends FormRequest
         $partnerId = $this->route('partner');
 
         return [
-            'type' => 'sometimes|required|in:customer,supplier',
-            'name' => 'sometimes|required|string|max:255',
-            'identification_type' => 'nullable|string|max:255',
-            'identification' => 'nullable|string|max:255|unique:partners,identification,' . $partnerId,
-            'email' => 'nullable|email|max:255',
-            'phone' => 'nullable|string|max:255',
-            'address' => 'nullable|string',
-            'active' => 'boolean',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'type.required' => 'El tipo de partner es requerido.',
-            'type.in' => 'El tipo debe ser cliente o proveedor.',
-            'name.required' => 'El nombre es requerido.',
-            'identification.unique' => 'La identificación ya existe.',
-            'email.email' => 'El email debe ser válido.',
+            'company_id' => ['sometimes','required', 'uuid', 'exists:companies,id'],
+            'type' => ['required', 'in:customer, supplier'],
+            'name' => ['sometimes','required', 'string', 'max:255' . $partnerId],
+            'identification_type' => ['sometimes','in:ruc,cedula,pasaporte,consumidor_final,exterior,placa'],
+            'identification' => ['sometimes', 'string', 'max:20'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'address' => ['nullable', 'string', 'max:500'],
         ];
     }
 }

@@ -23,25 +23,14 @@ class StorePartnerRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'type' => 'required|in:customer,supplier',
-            'name' => 'required|string|max:255',
-            'identification_type' => 'nullable|string|max:255',
-            'identification' => 'nullable|string|max:255|unique:partners',
-            'email' => 'nullable|email|max:255',
-            'phone' => 'nullable|string|max:255',
-            'address' => 'nullable|string',
-            'active' => 'boolean|default:true',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'type.required' => 'El tipo de partner es requerido.',
-            'type.in' => 'El tipo debe ser cliente o proveedor.',
-            'name.required' => 'El nombre es requerido.',
-            'identification.unique' => 'La identificación ya existe.',
-            'email.email' => 'El email debe ser válido.',
+            'company_id' => ['required', 'uuid', 'exists:companies,id'],
+            'type' => ['required', 'in:customer,supplier'],
+            'name' => ['required', 'string', 'max:255'],
+            'identification_type' => ['nullable', 'in:ruc,cedula,pasaporte,consumidor_final,exterior,placa'],
+            'identification' => ['nullable', 'string', 'max:20'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'address' => ['nullable', 'string', 'max:1000'],
         ];
     }
 }
