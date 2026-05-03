@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\StoreRolesRequest;
-use App\Http\Requests\UpdateRolesRequest;
+use App\Actions\Role\CreateRoleAction;
+use App\Actions\Role\UpdateRoleAction;
+use App\Http\Requests\Role\StoreRoleRequest;
+use App\Http\Requests\Role\UpdateRoleRequest;
 use App\Models\Role;
-use Illuminate\Http\Request;
-use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
+use App\Support\ApiResponse;
 
 class RoleController extends Controller
 {
@@ -16,173 +16,58 @@ class RoleController extends Controller
      */
     public function index()
     {
-        //
-        try {
-            $roles = Role::all();
-            if ($roles->isEmpty()) {
-                return response()->json([
-                    'message' => 'No existen roles registrados',
-                    'response' => Response::HTTP_NOT_FOUND
-                ]);
-            }
-            return response()->json([
-                'data' => $roles,
-                'message' => 'Roles obtenidos con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Exception $th) {
-            return response()->json([
-                'message' => 'Error al obtener los roles',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+            $roles = Role::active()->get();
+            return ApiResponse::success('Roles obtenidos con exito', $roles);
+
     }
 
     /**
      * Show the form for creating a new resource.
      */
-    public function create(Request $request)
+    public function create(StoreRoleRequest $request, CreateRoleAction $action)
     {
-        $request->validate([
-            'name' => 'required|string|unique:roles,name',
-        ]);
+        $data = $request->validated();
+        $role = $action->execute($data);
 
-
-        DB::beginTransaction();
-        try {
-            $role = Role::create([
-                'name' => $request->name
-            ]);
-
-            DB::commit();
-            return response()->json([
-                'data' => $role,
-                'message' => 'Rol creado con exito',
-                'response' => Response::HTTP_CREATED
-            ],201);
-
-
-        } catch (\Throwable $th) {
-            DB::rollBack();
-            return response()->json([
-                'message' => 'Error al crear el rol',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ],500);
-        }
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreRolesRequest $request)
-    {
-        //
+        return ApiResponse::success('Rol creado con exito', $role);
     }
 
     /**
      * Display the specified resource.
      */
-    public function show(Request $request)
+    public function show(mixed $id)
     {
-        //
-        try {
+        $role = Role::active()->where( 'id', $id)->firstOrFail();
 
-          $role = Role::find($request->id);
-           if (!$role) {
-             return response()->json([
-                'messge' => 'No existe el rol con el id proporcionado',
-                'response'=> Response::HTTP_NOT_FOUND
-             ], Response::HTTP_NOT_FOUND);
-           }
-
-
-            return response()->json([
-                'data' => $role,
-                'message' => 'Rol obtenido con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Exception $th) {
-            return response()->json([
-                'message' => 'Error al obtener el rol',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+        return ApiResponse::success('Role obtenido con exito', $role);
     }
 
     /**
      * Show the form for editing the specified resource.
      */
-    public function edit(Request $request)
+    public function edit(UpdateRoleRequest $request, UpdateRoleAction $action, mixed $id)
     {
-        try {
+        $data = $request->validated();
+        $role = Role::active()->where( 'id',$id)->firstOrFail();
+        // $role = Role::where( 'id', $id)->firstOrFail();
 
-        DB::beginTransaction();
+        $updatedRole = $action->execute($role, $data);
 
-        $role = Role::find($request->id);
-           if (!$role) {
-             return response()->json([
-                'messge' => 'No existe el rol con el id proporcionado',
-                'response'=> Response::HTTP_NOT_FOUND
-             ], Response::HTTP_NOT_FOUND);
-           }
-        $role->name = $request->name;
-        $role->save();
-
-        DB::commit();
-
-        return response()->json([
-            'data' => $role,
-            'message' => 'Rol actualizado con exito',
-            'response' => Response::HTTP_OK
-        ], Response::HTTP_OK);
-
-        } catch (\Throwable $th) {
-            DB::rollBack();
-            return response()->json([
-                'message' => 'Error al actualizar el rol',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
-
+        return ApiResponse::success('Role Actualizado con exito', $updatedRole);
     }
 
     /**
      * change status of the especified resource
      */
 
-    public function softDelete(Request $request)
+    public function softDelete(mixed $id)
     {
-        try {
-            DB::beginTransaction();
+        $role = Role::active()->where( 'id',$id)->firstOrFail();
 
-            $role = Role::find($request->id);
-            if (!$role) {
-                return response()->json([
-                    'message' => 'No existe el rol con el id proporcionado',
-                    'response' => Response::HTTP_NOT_FOUND
-                ], Response::HTTP_NOT_FOUND);
-            }
+        $role->Update([
+            'active' => false
+        ]);
 
-            $role->updateOrFail('active', false);
-
-            DB::commit();
-
-            return response()->json([
-                'message' => 'Rol eliminado con exito',
-                'response' => Response::HTTP_OK
-            ], Response::HTTP_OK);
-
-        } catch (\Throwable $th) {
-            DB::rollBack();
-            return response()->json([
-                'message' => 'Error al eliminar el rol',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
+        return ApiResponse::success('Producto eliminado con exito');
     }
 }

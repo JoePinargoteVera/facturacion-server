@@ -23,17 +23,8 @@ class StoreRoleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => 'required|string|max:255|unique:roles',
-            'active' => 'boolean|default:true',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre del rol es requerido.',
-            'name.unique' => 'El rol ya existe.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
+            'name' => ['required','string','max:255','unique:roles,name'],
+            'active' => ['boolean','default:true'],
         ];
     }
 }

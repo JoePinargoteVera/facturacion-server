@@ -42,8 +42,8 @@ Route::prefix('roles')->group(function () {
     Route::get('/', [RoleController::class, 'index']);
     Route::post('/', [RoleController::class, 'create']);
     Route::get('/{id}', [RoleController::class, 'show']);
-    Route::put('/{id}', [RoleController::class, 'update']);
-    Route::delete('/{id}', [RoleController::class, 'destroy']);
+    Route::put('/{id}', [RoleController::class, 'edit']);
+    Route::delete('/{id}', [RoleController::class, 'softDelete']);
 });
 
 Route::prefix('users')->group(function () {

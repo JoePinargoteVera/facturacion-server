@@ -25,17 +25,8 @@ class UpdateRoleRequest extends FormRequest
         $roleId = $this->route('role');
 
         return [
-            'name' => 'sometimes|required|string|max:255|unique:roles,name,' . $roleId,
+            'name' => ['sometimes','required','string','max:255','unique:roles,name,'],
             'active' => 'boolean',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre del rol es requerido.',
-            'name.unique' => 'El rol ya existe.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
         ];
     }
 }

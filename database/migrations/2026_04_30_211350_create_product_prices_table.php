@@ -19,7 +19,7 @@ return new class extends Migration
 
             $table->decimal('price', 12, 2);
 
-            $table->boolean('currency')->default('USD');
+            $table->string('currency')->default('USD');
 
             $table->timestamp('starts_at')->nullable();
             $table->timestamp('ends_at')->nullable();

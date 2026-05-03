@@ -2,16 +2,19 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
+use App\Models\Concerns\HasActive;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Role extends Model
 {
     /** @use HasFactory<\Database\Factories\RolesFactory> */
-    use HasFactory;
+    use HasFactory, HasActive, Auditable;
 
     protected $fillable = [
         'name',
+        'active'
     ];
 
     public function users()
