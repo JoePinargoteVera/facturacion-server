@@ -25,18 +25,9 @@ class UpdatePermissionRequest extends FormRequest
         $permissionId = $this->route('permission');
 
         return [
-            'name' => 'sometimes|required|string|max:255|unique:permissions,name,' . $permissionId,
-            'description' => 'nullable|string',
+            'name' => ['sometimes','required','string','max:255','unique:permissions,name,' .$permissionId],
+            'description' => ['sometimes','nullable','string'],
             'active' => 'boolean',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre del permiso es requerido.',
-            'name.unique' => 'El permiso ya existe.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
         ];
     }
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\InvoiceWorkflowController;
+use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
@@ -44,6 +45,14 @@ Route::prefix('roles')->group(function () {
     Route::get('/{id}', [RoleController::class, 'show']);
     Route::put('/{id}', [RoleController::class, 'edit']);
     Route::delete('/{id}', [RoleController::class, 'softDelete']);
+});
+
+Route::prefix('permissions')->group(function () {
+    Route::get('/', [PermissionController::class, 'index']);
+    Route::post('/', [PermissionController::class, 'create']);
+    Route::get('/{id}', [PermissionController::class, 'show']);
+    Route::put('/{id}', [PermissionController::class, 'edit']);
+    Route::delete('/{id}', [PermissionController::class, 'softDelete']);
 });
 
 Route::prefix('users')->group(function () {

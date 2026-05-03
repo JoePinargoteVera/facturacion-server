@@ -2,65 +2,68 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Permissions;
-use App\Http\Requests\StorePermissionsRequest;
-use App\Http\Requests\UpdatePermissionsRequest;
+use App\Http\Requests\Permission\UpdatePermissionRequest;
+use App\Actions\Permission\CreatePermissionAction;
+use App\Actions\Permission\UpdatePermissionAction;
+use App\Models\Permission;
+use App\Http\Requests\StorePermissionRequest;
+use App\Support\ApiResponse;
 
-class PermissionsController extends Controller
+class PermissionController extends Controller
 {
     /**
      * Display a listing of the resource.
      */
     public function index()
     {
-        //
+        $permission = Permission::active()->get();
+
+        return ApiResponse::success('Permisos obtenidos con exito', $permission);
     }
 
     /**
      * Show the form for creating a new resource.
      */
-    public function create()
+    public function create(StorePermissionRequest $request, CreatePermissionAction $action)
     {
-        //
+        $data = $request->validated();
+        $permission = $action->execute($data);
+
+        return ApiResponse::success('Permiso creado con exito', $permission);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StorePermissionsRequest $request)
-    {
-        //
-    }
 
     /**
      * Display the specified resource.
      */
-    public function show(Permissions $permissions)
+    public function show(mixed $id)
     {
-        //
+        $permission = Permission::active()->where('id', $id)->firstOrFail();
+
+        return ApiResponse::success('Permiso obtenido con exito', $permission);
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(Permissions $permissions)
-    {
-        //
-    }
 
     /**
-     * Update the specified resource in storage.
+     * edit the specified resource in storage.
      */
-    public function update(UpdatePermissionsRequest $request, Permissions $permissions)
+    public function edit(UpdatePermissionRequest $request, UpdatePermissionAction $action, mixed $id)
     {
-        //
+        $data = $request->validated();
+        $permission = Permission::active()->where('id', $id)->firstOrFail();
+        $updatedPermission = $action->execute($permission, $data);
+
+        return ApiResponse::success('Permission actualizado con exito', $updatedPermission);
     }
 
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Permissions $permissions)
+    public function softDelete(mixed $id)
     {
-        //
+        $permission = Permission::active()->where('id', $id)->firstOrFail();
+        $permission->update(['active'=> false]);
+
+        return ApiResponse::success('Permiso eliminado con exito');
     }
 }
