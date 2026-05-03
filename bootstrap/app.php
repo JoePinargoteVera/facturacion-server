@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\JwtMiddleware;
 use App\Support\ApiResponse;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -20,7 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         //
-        $middleware->alias(['jwt' => JwtMiddleware::class]);
+        $middleware->alias(['jwt' => JwtMiddleware::class, 'permission' => CheckPermission::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //
@@ -42,8 +43,8 @@ return Application::configure(basePath: dirname(__DIR__))
             });
         }
 
-        if($exceptions instanceof ModelNotFoundException){
-            $exceptions->renderable(function (ModelNotFoundException $e){
+        if ($exceptions instanceof ModelNotFoundException) {
+            $exceptions->renderable(function (ModelNotFoundException $e) {
                 return ApiResponse::error('Rescurso no encontrado', $e->getMessage(), Response::HTTP_NOT_FOUND);
             });
         }

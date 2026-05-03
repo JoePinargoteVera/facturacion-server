@@ -13,8 +13,15 @@ class CreateRoleAction
         return DB::transaction(function () use ($data) {
             $role = Role::create([
                 'name' => $data['name'],
+                'description' => $data['description'],
                 'active' => $data['active'] ?? true,
             ]);
+
+            if (!empty($data['permissions'])) {
+                $role->permissions()->sync($data['permissions']);
+
+                return $role->load('permissions');
+            }
 
             return $role;
         });

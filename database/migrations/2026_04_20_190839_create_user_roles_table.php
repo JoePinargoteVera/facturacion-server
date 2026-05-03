@@ -12,11 +12,10 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('user_roles', function (Blueprint $table) {
-            $table->uuid('user_id');
-            $table->foreignId('role_id')->constrained()->cascadeOnDelete();
+            $table->foreignUuid('user_id')->constrained()->cascadeOnDelete();
+            $table->foreignUuid('role_id')->constrained()->cascadeOnDelete();
+
             $table->primary(['user_id', 'role_id']);
-            $table->foreign('user_id')->references('id')->on('users')->cascadeOnDelete();
-            $table->timestamps();
         });
     }
 

@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Actions\Role\CreateRoleAction;
 use App\Actions\Role\UpdateRoleAction;
+use App\Actions\Role\SyncRolePermissionsAction;
 use App\Http\Requests\Role\StoreRoleRequest;
 use App\Http\Requests\Role\UpdateRoleRequest;
 use App\Models\Role;
 use App\Support\ApiResponse;
+use Illuminate\Http\Request;
 
 class RoleController extends Controller
 {
@@ -16,9 +18,8 @@ class RoleController extends Controller
      */
     public function index()
     {
-            $roles = Role::active()->get();
-            return ApiResponse::success('Roles obtenidos con exito', $roles);
-
+        $roles = Role::active()->get();
+        return ApiResponse::success('Roles obtenidos con exito', $roles);
     }
 
     /**
@@ -37,9 +38,16 @@ class RoleController extends Controller
      */
     public function show(mixed $id)
     {
-        $role = Role::active()->where( 'id', $id)->firstOrFail();
+        $role = Role::active()->where('id', $id)->firstOrFail();
 
         return ApiResponse::success('Role obtenido con exito', $role);
+    }
+    
+    public function showRolePermissions(mixed $id)
+    {
+        $role = Role::active()->where('id', $id)->firstOrFail();
+
+        return ApiResponse::success('Role obtenido con exito', $role->load('permissions'));
     }
 
     /**
@@ -48,7 +56,7 @@ class RoleController extends Controller
     public function edit(UpdateRoleRequest $request, UpdateRoleAction $action, mixed $id)
     {
         $data = $request->validated();
-        $role = Role::active()->where( 'id',$id)->firstOrFail();
+        $role = Role::active()->where('id', $id)->firstOrFail();
         // $role = Role::where( 'id', $id)->firstOrFail();
 
         $updatedRole = $action->execute($role, $data);
@@ -62,12 +70,20 @@ class RoleController extends Controller
 
     public function softDelete(mixed $id)
     {
-        $role = Role::active()->where( 'id',$id)->firstOrFail();
+        $role = Role::active()->where('id', $id)->firstOrFail();
 
         $role->Update([
             'active' => false
         ]);
 
         return ApiResponse::success('Producto eliminado con exito');
+    }
+
+    public function syncPermissions(mixed $id, Request $request, SyncRolePermissionsAction $action)
+    {
+        $role = Role::active()->where('id', $id)->firstOrFail();
+        $permissionsUpdated = $action->execute($role, $request->input('permissions', []));
+
+        return ApiResponse::success('Permisos actualizados con exito', $permissionsUpdated);
     }
 }

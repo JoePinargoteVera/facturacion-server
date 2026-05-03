@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\User\SyncUserRolesAction;
 use App\Models\User;
+use App\Support\ApiResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 
@@ -41,8 +43,8 @@ class UserController extends Controller
 
         try {
             $request->validate([
-                'name'=> 'required|string|max:255',
-                'email'=> 'required|string|email|max:255|unique:users,email',
+                'name' => 'required|string|max:255',
+                'email' => 'required|string|email|max:255|unique:users,email',
                 'password'
             ]);
             //code...
@@ -51,34 +53,43 @@ class UserController extends Controller
         }
     }
 
-    public function drop(Request $request) {
-        
-    try {
-        $request->validate([
-            'id' => 'required|exists:users,id'
-        ]);
+    public function drop(Request $request)
+    {
 
-        $user = User::find($request->id);
+        try {
+            $request->validate([
+                'id' => 'required|exists:users,id'
+            ]);
 
-        if (!$user) {
+            $user = User::find($request->id);
+
+            if (!$user) {
+                return response()->json([
+                    'message' => 'Usuario no encontrado',
+                    'response' => Response::HTTP_NOT_FOUND
+                ], Response::HTTP_NOT_FOUND);
+            }
+
+            $user->delete();
+
             return response()->json([
-                'message' => 'Usuario no encontrado',
-                'response' => Response::HTTP_NOT_FOUND
-            ], Response::HTTP_NOT_FOUND);
+                'message' => 'Usuario eliminado con exito',
+                'response' => Response::HTTP_OK
+            ], Response::HTTP_OK);
+        } catch (\Throwable $th) {
+            return response()->json([
+                'message' => 'Error al eliminar el usuario',
+                'error' => $th->getMessage(),
+                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
+            ], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
-
-        $user->delete();
-
-        return response()->json([
-            'message' => 'Usuario eliminado con exito',
-            'response' => Response::HTTP_OK
-        ], Response::HTTP_OK);
-    } catch (\Throwable $th) {
-        return response()->json([
-            'message'=> 'Error al eliminar el usuario',
-            'error'=> $th->getMessage(),
-            'response'=> Response::HTTP_INTERNAL_SERVER_ERROR
-        ], Response::HTTP_INTERNAL_SERVER_ERROR);
     }
+
+    public function syncRoles(mixed $id, Request $request, SyncUserRolesAction $action)
+    {
+        $user = User::active()->where('id',$id)->firstOrFail();
+        $rolesUpdated = $action->execute($user, $request->input('roles', []));
+
+        return ApiResponse::success('Permisos actualizados con exito', $rolesUpdated);
     }
 }

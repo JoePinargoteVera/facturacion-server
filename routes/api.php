@@ -10,6 +10,7 @@ use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
+use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('setup')->group(function () {
@@ -45,6 +46,7 @@ Route::prefix('roles')->group(function () {
     Route::get('/{id}', [RoleController::class, 'show']);
     Route::put('/{id}', [RoleController::class, 'edit']);
     Route::delete('/{id}', [RoleController::class, 'softDelete']);
+    Route::put('/{id}/permissions', [RoleController::class, 'syncPermissions']);
 });
 
 Route::prefix('permissions')->group(function () {
@@ -61,6 +63,7 @@ Route::prefix('users')->group(function () {
     Route::get('/{id}', [UserController::class, 'show']);
     Route::put('/{id}', [UserController::class, 'update']);
     Route::delete('/{id}', [UserController::class, 'drop']);
+    Route::put('/{id}/roles', [UserController::class, 'syncRoles']);
 });
 
 Route::prefix('categories')->group(function () {
@@ -71,7 +74,7 @@ Route::prefix('categories')->group(function () {
     Route::delete('/{id}', [CategoryController::class, 'softDelete']);
 });
 
-Route::prefix('company')->group(function () {
+Route::prefix('companies')->group(function () {
     Route::get('/', [CompanyController::class, 'index']);
     Route::post('/', [CompanyController::class, 'create']);
     Route::get('/{id}', [CompanyController::class, 'show']);
@@ -87,7 +90,7 @@ Route::prefix('products')->group(function () {
     Route::delete('/{id}', [ProductController::class, 'softDelete']);
 });
 
-Route::prefix('logs')->group(function(){
+Route::prefix('logs')->group(function () {
     Route::get('/', [AuditLogController::class, 'index']);
 });
 

@@ -12,6 +12,9 @@ class Permission extends Model
     /** @use HasFactory<\Database\Factories\PermissionsFactory> */
     use HasFactory, HasActive, Auditable;
 
+    public $incrementing = false;
+    protected $keyType = 'string';
+
     protected $fillable = [
         'name',
         'description',
@@ -21,5 +24,10 @@ class Permission extends Model
     public function roles()
     {
         return $this->belongsToMany(Role::class, 'role_permissions');
+    }
+
+    public function permissions()
+    {
+        return $this->roles->flatMap->permissions->unique('id');
     }
 }

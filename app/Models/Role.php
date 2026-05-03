@@ -12,6 +12,9 @@ class Role extends Model
     /** @use HasFactory<\Database\Factories\RolesFactory> */
     use HasFactory, HasActive, Auditable;
 
+    public $incrementing = false;
+    protected $keyType = 'string';
+
     protected $fillable = [
         'name',
         'active'

@@ -28,7 +28,7 @@ class UserRolesController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(StoreUserRolesRequest $request)
+    public function store(StoreUserRoleRequest $request)
     {
         //
     }

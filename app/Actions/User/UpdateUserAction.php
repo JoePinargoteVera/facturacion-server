@@ -4,19 +4,26 @@ namespace App\Actions\User;
 
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
 
 class UpdateUserAction
 {
     public function execute(User $user, array $data): Model
     {
-        $user->update([
-            'name' => $data['name'] ?? $user->name,
-            'email' => $data['email'] ?? $user->email,
-            'password' => isset($data['password']) ? Hash::make($data['password']) : $user->password,
-            'active' => $data['active'] ?? $user->active,
-        ]);
+        return DB::transaction(function () use ($user, $data) {
+            $user->update([
+                'name' => $data['name'] ?? $user->name,
+                'email' => $data['email'] ?? $user->email,
+                'active' => $data['active'] ?? $user->active,
+            ]);
 
-        return $user;
+            if (!empty($data['roles'])) {
+                $user->roles()->sync($data['roles']);
+
+                return $user->load('roles');
+            }
+
+            return $user;
+        });
     }
 }
