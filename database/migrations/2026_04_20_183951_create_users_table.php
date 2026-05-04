@@ -20,7 +20,6 @@ return new class extends Migration
             $table->string('password');
             $table->boolean('active')->default(true);
             $table->rememberToken();
-            $table->boolean('is_active')->default(true);
             $table->timestamps();
 
             $table->unique(['company_id', 'email']);

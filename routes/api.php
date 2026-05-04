@@ -59,10 +59,10 @@ Route::prefix('permissions')->group(function () {
 
 Route::prefix('users')->group(function () {
     Route::get('/', [UserController::class, 'index']);
-    Route::post('/', [UserController::class, 'store']);
+    Route::post('/', [UserController::class, 'create']);
     Route::get('/{id}', [UserController::class, 'show']);
-    Route::put('/{id}', [UserController::class, 'update']);
-    Route::delete('/{id}', [UserController::class, 'drop']);
+    Route::put('/{id}', [UserController::class, 'edit']);
+    Route::delete('/{id}', [UserController::class, 'softDelete']);
     Route::put('/{id}/roles', [UserController::class, 'syncRoles']);
 });
 

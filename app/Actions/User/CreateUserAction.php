@@ -15,8 +15,8 @@ class CreateUserAction
             $user = User::create([
                 'name' => $data['name'],
                 'email' => $data['email'],
-                'password' => Hash::make($data['password']),
-                'active' => $data['active'] ?? true,
+                // 'password' => Hash::make($data['password']),
+                'active' => $data['active'],
             ]);
 
             if (!empty($data['roles'])) {

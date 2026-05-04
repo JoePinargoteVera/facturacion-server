@@ -2,92 +2,59 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\User\CreateUserAction;
 use App\Actions\User\SyncUserRolesAction;
+use App\Actions\User\UpdateUserAction;
+use App\Http\Requests\User\StoreUserRequest;
+use App\Http\Requests\User\UpdateUserRequest;
 use App\Models\User;
 use App\Support\ApiResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
 
 class UserController extends Controller
 {
     public function index()
     {
+        $users = User::active()->get();
 
-        try {
-            $user = User::all();
-
-            if ($user->isEmpty()) {
-
-                return response()->json([
-                    'message' => 'No existen usuarios registrados',
-                    'response' => Response::HTTP_NOT_FOUND
-                ], 404);
-            }
-
-            return response()->json([
-                'data' => $user,
-                'message' => 'Usuarios obtenidos con exito',
-                'response' => Response::HTTP_OK
-            ], Response::HTTP_OK);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message' => 'Error al obtener los usuarios',
-                'error' => $th->getMessage(),
-                'response' => REsponse::HTTP_INTERNAL_SERVER_ERROR
-            ], REsponse::HTTP_INTERNAL_SERVER_ERROR);
-        }
+        return ApiResponse::success('Ususarios obtenidos con exito', $users);
     }
 
-    public function create(Request $request)
+    public function create(StoreUserRequest $request, CreateUserAction $action)
     {
+        $data = $request->validated();
+        $user = $action->execute($data);
 
-        try {
-            $request->validate([
-                'name' => 'required|string|max:255',
-                'email' => 'required|string|email|max:255|unique:users,email',
-                'password'
-            ]);
-            //code...
-        } catch (\Throwable $th) {
-            //throw $th;
-        }
+        return ApiResponse::success('Usuario creado con exito', $user);
     }
 
-    public function drop(Request $request)
+    public function show(mixed $id)
     {
+        $user = User::active()->where('id', $id)->firstOrFail();
 
-        try {
-            $request->validate([
-                'id' => 'required|exists:users,id'
-            ]);
+        return ApiResponse::success('Usuario obtenido con exito', $user);
+    }
 
-            $user = User::find($request->id);
+    public function edit(mixed $id, UpdateUserRequest $request, UpdateUserAction $action)
+    {
+        $data = $request->validated();
+        $user = User::active()->where('id', $id)->firstOrFail();
+        $updatedUser = $action->execute($user, $data);
 
-            if (!$user) {
-                return response()->json([
-                    'message' => 'Usuario no encontrado',
-                    'response' => Response::HTTP_NOT_FOUND
-                ], Response::HTTP_NOT_FOUND);
-            }
+        return ApiResponse::success('Usuario actualizado con exito', $updatedUser);
+    }
 
-            $user->delete();
+    public function softDelete(mixed $id)
+    {
+        $user = User::active()->where('id', $id)->firstOrFail();
+        $user->Update(['active' => false]);
 
-            return response()->json([
-                'message' => 'Usuario eliminado con exito',
-                'response' => Response::HTTP_OK
-            ], Response::HTTP_OK);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message' => 'Error al eliminar el usuario',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
+        return ApiResponse::success('Usuario eliminado con exito');
     }
 
     public function syncRoles(mixed $id, Request $request, SyncUserRolesAction $action)
     {
-        $user = User::active()->where('id',$id)->firstOrFail();
+        $user = User::active()->where('id', $id)->firstOrFail();
         $rolesUpdated = $action->execute($user, $request->input('roles', []));
 
         return ApiResponse::success('Permisos actualizados con exito', $rolesUpdated);

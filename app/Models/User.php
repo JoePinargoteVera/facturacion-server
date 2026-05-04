@@ -34,7 +34,7 @@ class User extends Authenticatable implements JWTSubject
         'name',
         'email',
         'password',
-        'is_active',
+        'active',
     ];
 
     /**
@@ -57,7 +57,7 @@ class User extends Authenticatable implements JWTSubject
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'is_active' => 'boolean',
+            'active' => 'boolean',
         ];
     }
 
@@ -74,8 +74,7 @@ class User extends Authenticatable implements JWTSubject
     public function getJWTCustomClaims()
     {
         return [
-            'company_id' => $this->company_id,
-            'email' => $this->email,
+            'sub' => $this->id,
         ];
     }
     public function roles()
