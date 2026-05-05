@@ -2,19 +2,27 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
+use App\Models\Concerns\HasActive;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Tax extends Model
 {
     /** @use HasFactory<\Database\Factories\TaxesFactory> */
-    use HasFactory;
+    use HasFactory, HasActive, Auditable;
 
     public $incrementing = false;
 
     protected $keyType = 'string';
 
     protected $guarded = [];
+
+    protected $fillable = [
+        'name',
+        'percentage',
+        'sri_code'
+    ];
 
     protected $casts = [
         'percentage' => 'decimal:2',

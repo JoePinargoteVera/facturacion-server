@@ -9,6 +9,7 @@ use App\Http\Controllers\InvoiceWorkflowController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\TaxController;
 use App\Http\Controllers\UserController;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
@@ -99,4 +100,12 @@ Route::prefix('invoices')->group(function () {
     Route::get('{document}', [InvoiceWorkflowController::class, 'show']);
     Route::get('{document}/xml', [InvoiceWorkflowController::class, 'xml']);
     Route::post('{document}/issue', [InvoiceWorkflowController::class, 'issue']);
+});
+
+Route::prefix('taxes')->group(function(){
+    Route::get('/',[TaxController::class, 'index']);
+    Route::post('/',[TaxController::class, 'create']);
+    Route::get('/',[TaxController::class, 'show']);
+    Route::put('/',[TaxController::class, 'edit']);
+    Route::delete('/',[TaxController::class, 'softDelete']);
 });
