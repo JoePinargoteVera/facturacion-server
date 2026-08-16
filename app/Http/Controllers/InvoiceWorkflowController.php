@@ -6,14 +6,42 @@ use App\Actions\CreateInvoiceAction;
 use App\Actions\IssueInvoiceAction;
 use App\Http\Requests\Invoice\StoreInvoiceRequest;
 use App\Models\Document;
+use App\Models\User;
 use App\Services\SriService;
+use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use RuntimeException;
 use Throwable;
 
 class InvoiceWorkflowController extends Controller
 {
+    public function index(Request $request): JsonResponse
+    {
+        $query = Document::query()
+            ->where('type', 'invoice')
+            ->with(['partner:id,name,identification', 'company:id,name', 'items'])
+            ->orderByDesc('issue_date')
+            ->orderByDesc('created_at');
+
+        if ($request->user()?->company_id) {
+            $query->where('company_id', $request->user()->company_id);
+        } elseif ($request->filled('company_id')) {
+            $query->where('company_id', $request->query('company_id'));
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->query('status'));
+        }
+
+        $documents = $query->limit((int) $request->query('limit', 100))->get();
+
+        return response()->json([
+            'data' => $documents->map(fn(Document $document) => SerializedData::serializeDocument($document))->values(),
+        ]);
+    }
+
     public function store(
         StoreInvoiceRequest $request,
         CreateInvoiceAction $createInvoiceAction,
@@ -23,6 +51,12 @@ class InvoiceWorkflowController extends Controller
             $payload = $request->validated();
             $issueNow = (bool) ($payload['issue_now'] ?? true);
             unset($payload['issue_now']);
+
+            if ($issueNow && !$request->user()?->hasPermission('documents.issue')) {
+                return response()->json([
+                    'message' => 'No tienes permisos para emitir facturas',
+                ], 403);
+            }
 
             $document = $createInvoiceAction->execute($payload);
 
@@ -36,7 +70,7 @@ class InvoiceWorkflowController extends Controller
                 'message' => $issueNow
                     ? 'Factura creada y enviada a flujo SRI.'
                     : 'Factura creada en estado borrador.',
-                'data' => $this->serializeDocument($document),
+                'data' => SerializedData::serializeDocument($document),
             ], 201);
         } catch (RuntimeException $e) {
             return response()->json([
@@ -52,12 +86,14 @@ class InvoiceWorkflowController extends Controller
 
     public function issue(Document $document, IssueInvoiceAction $issueInvoiceAction): JsonResponse
     {
+        $this->ensureDocumentBelongsToUserCompany($document, request()->user());
+
         try {
             $processed = $issueInvoiceAction->execute($document);
 
             return response()->json([
                 'message' => 'Proceso SRI ejecutado.',
-                'data' => $this->serializeDocument($processed),
+                'data' => SerializedData::serializeDocument($processed),
             ]);
         } catch (RuntimeException $e) {
             return response()->json([
@@ -73,15 +109,17 @@ class InvoiceWorkflowController extends Controller
 
     public function show(Document $document): JsonResponse
     {
+        $this->ensureDocumentBelongsToUserCompany($document, request()->user());
         $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs']);
 
         return response()->json([
-            'data' => $this->serializeDocument($document),
+            'data' => SerializedData::serializeDocument($document),
         ]);
     }
 
     public function xml(Document $document, Request $request, SriService $sriService)
     {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
         $document->load(['company', 'partner', 'items.tax', 'items.product']);
 
         $xml = $sriService->generateXml($document);
@@ -96,61 +134,18 @@ class InvoiceWorkflowController extends Controller
         ]);
     }
 
-    private function serializeDocument(Document $document): array
+    private function ensureDocumentBelongsToUserCompany(Document $document, ?User $user): void
     {
-        return [
-            'id' => $document->id,
-            'company_id' => $document->company_id,
-            'partner_id' => $document->partner_id,
-            'type' => $document->type,
-            'number' => $document->number,
-            'establishment' => $document->establishment,
-            'emission_point' => $document->emission_point,
-            'access_key' => $document->access_key,
-            'status' => $document->status,
-            'sri_status' => $document->sri_status,
-            'subtotal' => (float) $document->subtotal,
-            'tax_total' => (float) $document->tax_total,
-            'total' => (float) $document->total,
-            'currency' => $document->currency,
-            'issue_date' => optional($document->issue_date)->toDateString(),
-            'sri_authorization_date' => optional($document->sri_authorization_date)->toDateTimeString(),
-            'sri_response' => $document->sri_response,
-            'company' => $document->company ? [
-                'id' => $document->company->id,
-                'name' => $document->company->name,
-                'ruc' => $document->company->ruc,
-                'environment' => $document->company->environment,
-            ] : null,
-            'partner' => $document->partner ? [
-                'id' => $document->partner->id,
-                'name' => $document->partner->name,
-                'identification_type' => $document->partner->identification_type,
-                'identification' => $document->partner->identification,
-            ] : null,
-            'items' => $document->items->map(fn ($item) => [
-                'id' => $item->id,
-                'product_id' => $item->product_id,
-                'description' => $item->description,
-                'quantity' => (float) $item->quantity,
-                'unit_price' => (float) $item->unit_price,
-                'discount' => (float) $item->discount,
-                'subtotal' => (float) $item->subtotal,
-                'tax' => $item->tax ? [
-                    'id' => $item->tax->id,
-                    'name' => $item->tax->name,
-                    'percentage' => (float) $item->tax->percentage,
-                    'sri_code' => $item->tax->sri_code,
-                ] : null,
-            ])->values()->all(),
-            'sri_logs' => $document->sriLogs->map(fn ($log) => [
-                'id' => $log->id,
-                'step' => $log->step,
-                'status' => $log->status,
-                'created_at' => optional($log->created_at)->toDateTimeString(),
-            ])->values()->all(),
-            'created_at' => optional($document->created_at)->toDateTimeString(),
-            'updated_at' => optional($document->updated_at)->toDateTimeString(),
-        ];
+        $userCompanyId = $user?->company_id;
+
+        if (!$userCompanyId) {
+            return;
+        }
+
+        if ((string) $document->company_id !== (string) $userCompanyId) {
+            throw new NotFoundHttpException('Factura no encontrada.');
+        }
     }
+
+    
 }

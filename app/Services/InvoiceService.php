@@ -7,6 +7,8 @@ use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Sequence;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class InvoiceService
@@ -24,7 +26,7 @@ class InvoiceService
 
         foreach ($doc->items as $item) {
             $lineSubtotal = $this->calculateItemSubtotal($item);
-            $taxRate = $item->tax ? (float) $item->tax->percentage : 12.0;
+            $taxRate = $item->tax ? (float) $item->tax->percentage : 15.0;
             $lineTax = round($lineSubtotal * ($taxRate / 100), 2);
 
             if ((float) $item->subtotal !== $lineSubtotal) {
@@ -50,23 +52,35 @@ class InvoiceService
 
     public function reserveInvoiceNumberData(string $companyId): array
     {
-        $sequence = Sequence::where('company_id', $companyId)
-            ->where('document_type', 'invoice')
-            ->lockForUpdate()
-            ->first();
-
-        if (!$sequence) {
-            throw new RuntimeException("No existe secuencia configurada para facturas en la compania {$companyId}.");
-        }
-
-        $nextNumber = (int) $sequence->current_number + 1;
-        $sequence->forceFill(['current_number' => $nextNumber])->save();
+        $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate($companyId);
+        $nextNumber = $this->resolveNextInvoiceSequentialNumber($companyId, (int) $sequence->current_number);
 
         return [
             'sequential' => str_pad((string) $nextNumber, 9, '0', STR_PAD_LEFT),
             'establishment' => str_pad((string) $sequence->establishment, 3, '0', STR_PAD_LEFT),
             'emission_point' => str_pad((string) $sequence->emission_point, 3, '0', STR_PAD_LEFT),
         ];
+    }
+
+    public function syncAuthorizedInvoiceSequence(Document $doc): void
+    {
+        if ($doc->type !== 'invoice') {
+            return;
+        }
+
+        $sequentialNumber = $this->extractSequentialNumber((string) $doc->number);
+        if ($sequentialNumber === null) {
+            return;
+        }
+
+        DB::transaction(function () use ($doc, $sequentialNumber) {
+            $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate((string) $doc->company_id);
+            $currentNumber = (int) $sequence->current_number;
+
+            if ($sequentialNumber > $currentNumber) {
+                $sequence->forceFill(['current_number' => $sequentialNumber])->save();
+            }
+        });
     }
 
     public function generateAccessKey(
@@ -121,6 +135,66 @@ class InvoiceService
         }
 
         return round($lineSubtotal, 2);
+    }
+
+    private function resolveOrCreateInvoiceSequenceForUpdate(string $companyId): Sequence
+    {
+        $company = Company::query()
+            ->whereKey($companyId)
+            ->lockForUpdate()
+            ->first();
+
+        if (!$company) {
+            throw new RuntimeException("No existe la compania {$companyId} para crear la secuencia de facturas.");
+        }
+
+        $sequence = Sequence::query()
+            ->where('company_id', $companyId)
+            ->where('document_type', 'invoice')
+            ->where('active', true)
+            ->lockForUpdate()
+            ->first();
+
+        if ($sequence) {
+            return $sequence;
+        }
+
+        return Sequence::query()->create([
+            'id' => (string) Str::uuid(),
+            'company_id' => $companyId,
+            'document_type' => 'invoice',
+            'establishment' => '001',
+            'emission_point' => '001',
+            'active' => true,
+            'current_number' => 0,
+        ]);
+    }
+
+    private function resolveNextInvoiceSequentialNumber(string $companyId, int $currentSequenceNumber): int
+    {
+        $maxDocumentNumber = Document::query()
+            ->where('company_id', $companyId)
+            ->where('type', 'invoice')
+            ->pluck('number')
+            ->reduce(function (int $max, mixed $number): int {
+                $numeric = $this->extractSequentialNumber((string) $number);
+                if ($numeric === null) {
+                    return $max;
+                }
+
+                return max($max, $numeric);
+            }, 0);
+
+        return max($currentSequenceNumber, (int) $maxDocumentNumber) + 1;
+    }
+
+    private function extractSequentialNumber(string $number): ?int
+    {
+        if (preg_match('/^\d{1,9}$/', $number) !== 1) {
+            return null;
+        }
+
+        return (int) $number;
     }
 
     private function resolveEnvironmentCode(Company $company): string

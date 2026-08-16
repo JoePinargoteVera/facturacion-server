@@ -16,7 +16,8 @@ class SriService
 {
     public function __construct(
         private XmlSigner $xmlSigner,
-        private CompanyCertificateService $companyCertificateService
+        private CompanyCertificateService $companyCertificateService,
+        private InvoiceService $invoiceService
     ) {
     }
 
@@ -28,9 +29,11 @@ class SriService
             $xml = $this->generateXml($doc);
             $this->logStep($doc, 'xml_generated', $xml, null, 'OK');
 
+            // dd($doc, $xml);
             $signedXml = $this->signXml($doc, $xml);
             $this->logStep($doc, 'xml_signed', null, $signedXml, 'OK');
 
+            // file_put_contents(storage_path('app/signed4.xml'), $signedXml);
             $receptionRaw = $this->send($signedXml);
             $reception = $this->parseReceptionResponse($receptionRaw);
             $this->logStep($doc, 'sri_reception', ['signed_xml_sent' => true], $reception['raw'], $reception['estado']);
@@ -86,6 +89,7 @@ class SriService
 
         $buyerData = $this->resolveBuyerData($doc->partner);
         $preparedItems = $this->prepareItemsForXml($doc);
+        // dd($doc, $buyerData, $preparedItems);
 
         return view('xml.invoice', [
             'doc' => $doc,
@@ -118,8 +122,9 @@ class SriService
 
         $client = $this->buildSoapClient($wsdlRecepcion);
 
+        // dd(base64_encode($xml));
         return $client->validarComprobante([
-            'xml' => base64_encode($xml),
+            'xml' => $xml,
         ]);
     }
 
@@ -176,6 +181,8 @@ class SriService
                 'sri_response' => $authorization['raw'],
                 'sri_authorization_date' => $authorizationDate ?? now(),
             ])->save();
+
+            $this->invoiceService->syncAuthorizedInvoiceSequence($doc);
 
             return;
         }
@@ -300,6 +307,7 @@ class SriService
         return Sequence::query()
             ->where('company_id', $doc->company_id)
             ->where('document_type', 'invoice')
+            ->where('active', true)
             ->first();
     }
 
@@ -318,7 +326,10 @@ class SriService
 
         $map = [
             'ruc' => '04',
+            'ci' => '05',
             'cedula' => '05',
+            'dni' => '05',
+            'passport' => '06',
             'pasaporte' => '06',
             'consumidor_final' => '07',
             'consumidor final' => '07',
@@ -334,7 +345,7 @@ class SriService
             } elseif (preg_match('/^\d{10}$/', $identification) === 1) {
                 $code = '05';
             } else {
-                $code = '06';
+                $code = '05';
             }
         }
 
@@ -406,7 +417,7 @@ class SriService
             '12', '12.0', '12.00' => '2',
             '14', '14.0', '14.00' => '3',
             '15', '15.0', '15.00' => '4',
-            default => '6',
+            default => '0',
         };
     }
 

@@ -2,73 +2,57 @@
 
 namespace App\Actions\Product;
 
-use App\Models\Inventory;
-use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\ProductCost;
 use App\Models\ProductPrice;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class CreateProductAction
 {
     public function execute(array $data): Model
     {
         return DB::transaction(function () use ($data) {
-            $product = Product::create([
+            $product = Product::query()->create([
+                'id' => (string) Str::uuid(),
+                'company_id' => $data['company_id'],
                 'name' => $data['name'],
-                'barcode' => $data['barcode'],
                 'description' => $data['description'] ?? null,
                 'sku' => $data['sku'] ?? null,
+                'barcode' => $data['barcode'] ?? null,
                 'category_id' => $data['category_id'] ?? null,
-                'company_id' => $data['company_id'],
-                'is_service' => $data['is_service'] ?? false,
+                'type' => $data['type'] ?? 'product',
                 'active' => $data['active'] ?? true,
-                'default_dicount_percent' => $data['default_discount_percent'],
-                'tax_id' => $data['tax_id'],
-                'tax_included' => $data['tax_included'],
-                'metadata' => $data['metadata']
+                'default_discount_percent' => $data['default_discount_percent'] ?? null,
+                'tax_id' => $data['tax_id'] ?? null,
+                'tax_included' => $data['tax_included'] ?? false,
+                'metadata' => $data['metadata'] ?? null,
             ]);
 
-            if (isset($data['price'])) {
-                ProductPrice::create([
+            if (array_key_exists('price', $data) && $data['price'] !== null) {
+                ProductPrice::query()->create([
+                    'id' => (string) Str::uuid(),
                     'product_id' => $product->id,
+                    'type' => $data['price_type'] ?? 'sale',
                     'price' => $data['price'],
-                    'type' => $data['price_type'],
-                    'starts_at' => $data['price_starts_at'],
-                    'ends_at' => $data['ends_at'],
-                    'currency' => $data['currency']
+                    'currency' => $data['currency'] ?? 'USD',
+                    'starts_at' => $data['price_starts_at'] ?? null,
+                    'ends_at' => $data['price_ends_at'] ?? null,
+                    'active' => true,
                 ]);
             }
 
-            if (isset($data['cost'])) {
-                ProductCost::create([
+            if (array_key_exists('cost', $data) && $data['cost'] !== null) {
+                ProductCost::query()->create([
+                    'id' => (string) Str::uuid(),
                     'product_id' => $product->id,
                     'cost' => $data['cost'],
-                    'effective_from' => $data['effective_from']
+                    'effective_from' => $data['effective_from'] ?? now(),
                 ]);
             }
 
-            if ($data['type'] === 'product') {
-                Inventory::create([
-                    'product_id' => $product->id,
-                    'stock' => $data['quantity'] ?? 0,
-                    'reserved_stock' => $data['reserved_stock'],
-                    'min_stock' => $data['min_stock'],
-                    'warehouse_id' => $data['warehouse_id']
-                ]);
-            }
-
-            InventoryMovement::create([
-                'product_id' => $product->id,
-                'warehouse_id' => $data['warehouse_id'],
-                'type' => 'in',
-                'quantity' => $data['quantity'],
-                'reason' => 'stock inicial',
-                'movement_date' => $data['movement_date']
-            ]);
-
-            return $product;
+            return $product->fresh(['category:id,name', 'tax:id,name,percentage,sri_code', 'latestPrice', 'latestCost']);
         });
     }
 }

@@ -13,7 +13,7 @@ class CreateRoleAction
         return DB::transaction(function () use ($data) {
             $role = Role::create([
                 'name' => $data['name'],
-                'description' => $data['description'],
+                'description' => $data['description'] ?? null,
                 'active' => $data['active'] ?? true,
             ]);
 
@@ -23,7 +23,7 @@ class CreateRoleAction
                 return $role->load('permissions');
             }
 
-            return $role;
+            return $role->load('permissions');
         });
     }
 }

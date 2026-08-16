@@ -13,8 +13,7 @@ class XmlSigner
 {
     public function __construct(
         private SignerMaterialCryptoService $signerMaterialCryptoService
-    ) {
-    }
+    ) {}
 
     public function sign(string $xml, ?SignerMaterialPayload $signerMaterial = null): string
     {
@@ -33,6 +32,14 @@ class XmlSigner
         $retrySleepMs = max(0, (int) config('services.xml_signer.retry_sleep_ms', 300));
         $token = (string) config('services.xml_signer.token', '');
 
+        $payload = [
+            'xml' => $xml,
+        ];
+
+        if ($signerMaterial !== null) {
+            $payload['signerMaterial'] = $this->signerMaterialCryptoService->toRequestPayload($signerMaterial);
+        }
+
         try {
             $request = Http::baseUrl($baseUrl)
                 ->acceptJson()
@@ -45,18 +52,16 @@ class XmlSigner
                 $request = $request->withToken($token);
             }
 
-            $payload = [
-                'xml' => $xml,
-            ];
 
-            if ($signerMaterial !== null) {
-                $payload['signerMaterial'] = $this->signerMaterialCryptoService->toRequestPayload($signerMaterial);
-            }
+            $response = $request->post('/api/sign', $payload);
 
-            $response = $request->post('/api/v1/sign', $payload);
+            // return $response;
         } catch (Throwable $e) {
-            throw new RuntimeException('No se pudo conectar con el microservicio de firma.', previous: $e);
+            // dd($response->body());
+            throw new RuntimeException('No se pudo conectar con el microservicio de firma.' . $e->getMessage());
         }
+
+        // dd($response->json());
 
         if ($response->failed()) {
             $message = $response->json('message') ?? $response->body();

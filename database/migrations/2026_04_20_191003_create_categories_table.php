@@ -15,6 +15,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('company_id');
             $table->string('name');
+            $table->string('description')->nullable();
             $table->boolean('active')->default(true);
 
             $table->timestamps();

@@ -24,7 +24,6 @@ use App\Models\Tax;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use League\Uri\Http;
 use RuntimeException;
 use Throwable;
 
@@ -115,7 +114,9 @@ class BillingSetupController extends Controller
 
     public function listProducts(Request $request): JsonResponse
     {
-        $query = Product::query()->orderBy('name');
+        $query = Product::query()
+            ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'latestPrice', 'latestCost'])
+            ->orderBy('name');
         if ($request->filled('company_id')) {
             $query->where('company_id', $request->query('company_id'));
         }
@@ -220,7 +221,7 @@ class BillingSetupController extends Controller
             'name' => $tax->name,
             'percentage' => (float) $tax->percentage,
             'sri_code' => $tax->sri_code,
-            'is_active' => (bool) $tax->is_active,
+            'active' => (bool) $tax->active,
             'created_at' => optional($tax->created_at)->toDateTimeString(),
             'updated_at' => optional($tax->updated_at)->toDateTimeString(),
         ];
@@ -234,10 +235,16 @@ class BillingSetupController extends Controller
             'name' => $product->name,
             'description' => $product->description,
             'sku' => $product->sku,
+            'barcode' => $product->barcode,
             'category_id' => $product->category_id,
-            'price' => $product->price !== null ? (float) $product->price : null,
-            'cost' => $product->cost !== null ? (float) $product->cost : null,
-            'is_service' => (bool) $product->is_service,
+            'category_name' => $product->category?->name,
+            'type' => $product->type,
+            'active' => (bool) $product->active,
+            'tax_id' => $product->tax_id,
+            'tax_included' => (bool) $product->tax_included,
+            'price' => $product->latestPrice?->price !== null ? (float) $product->latestPrice->price : null,
+            'cost' => $product->latestCost?->cost !== null ? (float) $product->latestCost->cost : null,
+            'currency' => $product->latestPrice?->currency,
             'created_at' => optional($product->created_at)->toDateTimeString(),
             'updated_at' => optional($product->updated_at)->toDateTimeString(),
         ];

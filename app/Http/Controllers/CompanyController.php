@@ -17,18 +17,16 @@ class CompanyController extends Controller
 {
     public function create(StoreCompanyRequest $request, CreateCompanyAction $action)
     {
+        $data = $request->validated();
+        $company = $action->execute($data);
 
-            $data = $request->validated();
-            $company = $action->execute($data);
-
-            return ApiResponse::success('compañia creada con exito', SerializedData::serializeCompany($company));
-
+        return ApiResponse::success('compañia creada con exito', SerializedData::serializeCompany($company));
     }
 
     public function index()
     {
         $items = Company::query()
-            ->orderBy('name')
+            ->orderBy('name','asc')
             ->get()
             ->map(fn(Company $company) => SerializedData::serializeCompany($company));
 
@@ -51,29 +49,17 @@ class CompanyController extends Controller
     public function edit(UpdateCompanyRequest $request, UpdateCompanyAction $action, mixed $id)
     {
         $data = $request->validated();
-        // dd($data);
-        // dd($request->all());
-
         $company = Company::findOrFail($id);
-        $company = $action->execute($company, $data);
+        $companyUpdated = $action->execute($company, $data);
 
-
-        return ApiResponse::success('compañia actualizada con exito', SerializedData::serializeCompany($company));
+        return ApiResponse::success('compañia actualizada con exito', SerializedData::serializeCompany($companyUpdated));
     }
 
-
-    /**
-     * Remove the specified resource from storage.
-     */
     public function softDelete(mixed $id)
     {
+        $compañia = Company::active()->where('id', $id)->firstOrFail();
+        $compañia->updateOrFail('active', false);
 
-
-            $compañia = Company::find($id);
-            $compañia->updateOrFail('active', false);
-
-            return ApiResponse::success('compañia eliminada con exito');
-
+        return ApiResponse::success('compañia eliminada con exito');
     }
-
 }

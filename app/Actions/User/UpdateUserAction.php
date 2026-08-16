@@ -11,19 +11,24 @@ class UpdateUserAction
     public function execute(User $user, array $data): Model
     {
         return DB::transaction(function () use ($user, $data) {
-            $user->update([
+            $updatePayload =  [
+                'company_id' => $data['company_id'] ?? $user->company_id,
                 'name' => $data['name'] ?? $user->name,
                 'email' => $data['email'] ?? $user->email,
                 'active' => $data['active'] ?? $user->active,
-            ]);
+            ];
 
-            if (!empty($data['roles'])) {
-                $user->roles()->sync($data['roles']);
-
-                return $user->load('roles');
+            if (array_key_exists('password', $data) && filled($data['password'])) {
+                $updatePayload['password'] = $data['password'];
             }
 
-            return $user;
+            $user->update($updatePayload);
+
+            if (array_key_exists('roles', $data) && is_array($data['roles'])) {
+                $user->roles()->sync($data['roles']);
+            }
+
+            return $user->fresh(['company:id,name', 'roles:id,name']);
         });
     }
 }

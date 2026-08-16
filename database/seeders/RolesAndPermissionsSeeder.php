@@ -36,6 +36,12 @@ class RolesAndPermissionsSeeder extends Seeder
             'partners.update',
             'partners.delete',
 
+            // Categories
+            'categories.create',
+            'categories.read',
+            'categories.update',
+            'categories.delete',
+
             // Products
             'products.create',
             'products.read',
@@ -132,6 +138,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'partners.create',
 
                 'products.read',
+                'categories.read',
                 'dashboard.view',
             ])->pluck('id')->toArray()
         );
@@ -142,6 +149,7 @@ class RolesAndPermissionsSeeder extends Seeder
                 'products.create',
                 'products.update',
                 'products.read',
+                'categories.read',
 
                 'inventory.read',
                 'inventory.adjust',

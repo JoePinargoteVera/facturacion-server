@@ -15,30 +15,31 @@ class UserController extends Controller
 {
     public function index()
     {
-        $users = User::active()->get();
+        $users = User::active()
+            ->where('active', true)
+            ->get();
 
-        return ApiResponse::success('Ususarios obtenidos con exito', $users);
+        return ApiResponse::success('Usuarios obtenidos con exito', $users);
     }
 
     public function create(StoreUserRequest $request, CreateUserAction $action)
     {
-        $data = $request->validated();
-        $user = $action->execute($data);
+        $user = $action->execute($request->validated());
 
         return ApiResponse::success('Usuario creado con exito', $user);
     }
 
     public function show(mixed $id)
     {
-        $user = User::active()->where('id', $id)->firstOrFail();
+        $user = User::active()->where('id', $id)->with(['roles:id,name'])->firstOrFail();
 
         return ApiResponse::success('Usuario obtenido con exito', $user);
     }
 
     public function edit(mixed $id, UpdateUserRequest $request, UpdateUserAction $action)
     {
-        $data = $request->validated();
         $user = User::active()->where('id', $id)->firstOrFail();
+        $data = $request->validated();
         $updatedUser = $action->execute($user, $data);
 
         return ApiResponse::success('Usuario actualizado con exito', $updatedUser);
@@ -46,17 +47,29 @@ class UserController extends Controller
 
     public function softDelete(mixed $id)
     {
-        $user = User::active()->where('id', $id)->firstOrFail();
-        $user->Update(['active' => false]);
+        $user = User::active()
+            ->where('id',$id)
+            ->firstOrFail();
+
+        $user->updateOrFail(['active' => false]);
 
         return ApiResponse::success('Usuario eliminado con exito');
     }
 
     public function syncRoles(mixed $id, Request $request, SyncUserRolesAction $action)
     {
-        $user = User::active()->where('id', $id)->firstOrFail();
-        $rolesUpdated = $action->execute($user, $request->input('roles', []));
+        $payload = $request->validate([
+            'roles' => ['array'],
+            'roles.*' => ['uuid', 'exists:roles,id'],
+        ]);
 
-        return ApiResponse::success('Permisos actualizados con exito', $rolesUpdated);
+        $user = User::query()
+            ->where('active', true)
+            ->whereKey($id)
+            ->firstOrFail();
+
+        $rolesUpdated = $action->execute($user, $payload['roles'] ?? []);
+
+        return ApiResponse::success('Roles actualizados con exito', $rolesUpdated);
     }
 }

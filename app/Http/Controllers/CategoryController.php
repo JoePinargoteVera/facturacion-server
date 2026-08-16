@@ -3,169 +3,79 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Category\CreateCategoryAction;
+use App\Actions\Category\UpdateCategoryAction;
 use App\Http\Requests\Category\StoreCategoryRequest;
+use App\Http\Requests\Category\UpdateCategoryRequest;
 use App\Models\Category;
+use App\Support\ApiResponse;
+use App\support\SerializedData;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
 
 class CategoryController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    public function index(Request $request)
     {
-        try {
-            $categories = Category::all();
-            if ($categories->isEmpty()) {
-                return response()->json([
-                    'message' => 'No existen categorias registradas',
-                    'response' => Response::HTTP_NOT_FOUND
-                ]);
-            }
-            return response()->json([
-                'data' => $categories,
-                'message' => 'Categorias obtenidas con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Exception $th) {
-            return response()->json([
-                'message' => 'Error al obtener las categorias',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
+        $query = Category::query()
+            ->where('active', true)
+            ->withCount('products')
+            ->orderBy('name');
+
+        if ($request->filled('company_id')) {
+            $query->where('company_id', $request->query('company_id'));
+        } elseif ($request->user()?->company_id) {
+            $query->where('company_id', $request->user()->company_id);
         }
+
+        $categories = $query
+            ->get()
+            ->map(fn(Category $category) => SerializedData::serializeCategory($category));
+
+        return ApiResponse::success('Categorias obtenidas con exito', $categories);
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
     public function create(StoreCategoryRequest $request, CreateCategoryAction $action)
     {
+        $data = $request->validated();
+        $data['company_id'] = $data['company_id'] ?? $request->user()?->company_id;
 
-        try {
-            DB::beginTransaction();
-            $data = $request->validated();
-            $category = $action->execute($data);
+        $category = $action->execute($data);
 
-            DB::commit();
-            return response()->json([
-                'data' => $category,
-                'message' => 'Categoria creada con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Exception $th) {
-            DB::rollback();
-            return response()->json([
-                'message' => 'Error al crear la categoria',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+        return ApiResponse::success('Categoria creada con exito', SerializedData::serializeCategory($category), 201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show(Request $request)
+    public function show(mixed $id)
     {
+        $category = Category::query()
+            ->where('active', true)
+            ->withCount('products')
+            ->whereKey($id)
+            ->firstOrFail();
 
-        try {
-            $category = Category::find($request->id);
-            if (!$category) {
-                return response()->json([
-                    'message' => 'No existe la categoria',
-                    'response' => Response::HTTP_NOT_FOUND
-                ]);
-            }
-
-            return response()->json([
-                'data' => $category,
-                'message' => 'Categoria obtenida con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message'=>'Error al obtener la categoria',
-                'error'=>$th->getMessage(),
-                'response'=>Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+        return ApiResponse::success('Categoria obtenida con exito', SerializedData::serializeCategory($category));
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(Request $request)
+    public function edit(mixed $id, UpdateCategoryRequest $request, UpdateCategoryAction $action)
     {
-        $request->validate([
-            'name' => 'required|string|unique:categories,name',
-            'descripcion' => 'required|string'
-        ]);
-        try {
-            $category = Category::find($request->id);
-            if (!$category) {
-                return response()->json([
-                    'message' => 'Noexiste la categoria',
-                    'response' => Response::HTTP_NOT_FOUND
-                ]);
-            }
-            $category->update([
-                'name' => $request->name,
-                'description' => $request->description
-            ]);
+        $category = Category::query()
+            ->where('active', true)
+            ->whereKey($id)
+            ->firstOrFail();
 
-            return response()->json([
-                'data' => $category,
-                'message' => 'Categoria actualizada con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message'=>'Error al actualizarla categoria',
-                'error'=>$th->getMessage(),
-                'response'=>Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+        $updatedCategory = $action->execute($category, $request->validated());
+        $updatedCategory->loadCount('products');
+
+        return ApiResponse::success('Categoria actualizada con exito', SerializedData::serializeCategory($updatedCategory));
     }
 
-    public function softDelete(Request $request)
+    public function softDelete(mixed $id)
     {
-        $request->validate([
-            'id' => 'required'
-        ]);
-        try {
-            $category = Category::find($request->id);
-            if (!$category) {
-                return response()->json([
-                    'message' => 'No existe la categoria',
-                    'response' => Response::HTTP_NOT_FOUND
-                ]);
-            }
-            $category->updateOrFail('active',false);
+        $category = Category::query()
+            ->where('active', true)
+            ->whereKey($id)
+            ->firstOrFail();
 
-            return response()->json([
-                'message' => 'Categoria eliminada con exito',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message'=>'Error al eliminar categoria',
-                'error'=>$th->getMessage(),
-                'response'=>Response::HTTP_INTERNAL_SERVER_ERROR
-            ]);
-        }
+        $category->update(['active' => false]);
+
+        return ApiResponse::success('Categoria eliminada con exito');
     }
-
-    private function serializeCategory(Category $category): array
-    {
-        return [
-            'id' => $category->id,
-            'name' => $category->name,
-            'description' => $category->description
-        ];
-    }
-
-
 }

@@ -2,42 +2,50 @@
 
 namespace App\Http\Requests\Product;
 
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreProductRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'company_id' => $this->input('company_id') ?? $this->user()?->company_id,
+        ]);
+    }
+
     public function rules(): array
     {
         return [
-            'name' => ['required','string','max:255','unique:products'],
-            'description' => ['nullable','string'],
-            'sku' => ['nullable','string','max:255','unique:products'],
-            'category_id' => ['nullable','uuid','exists:categories,id'],
-            'price' => ['nullable','numeric','min:0'],
-            'cost' => ['nullable','numeric','min:0'],
-            'is_service' => ['boolean','default:false'],
-            'active' => ['boolean','default:true'],
+            'company_id' => ['required', 'uuid', 'exists:companies,id'],
+            'name' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'sku' => [
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('products', 'sku')->where('company_id', $this->input('company_id')),
+            ],
+            'barcode' => ['nullable', 'string', 'max:100'],
+            'category_id' => ['nullable', 'uuid', 'exists:categories,id'],
+            'type' => ['nullable', 'in:product,service'],
+            'active' => ['nullable', 'boolean'],
+            'default_discount_percent' => ['nullable', 'numeric', 'gte:0', 'lte:100'],
+            'tax_id' => ['nullable', 'uuid', 'exists:taxes,id'],
+            'tax_included' => ['nullable', 'boolean'],
+            'metadata' => ['nullable', 'array'],
+            'price' => ['nullable', 'numeric', 'gte:0'],
+            'price_type' => ['nullable', 'in:sale,wholesale,special'],
+            'price_starts_at' => ['nullable', 'date'],
+            'price_ends_at' => ['nullable', 'date', 'after_or_equal:price_starts_at'],
+            'currency' => ['nullable', 'string', 'max:5'],
+            'cost' => ['nullable', 'numeric', 'gte:0'],
+            'effective_from' => ['nullable', 'date'],
         ];
     }
-
-    // public function messages(): array
-    // {
-    //     return [
-
-    //     ]
-    // }
 }

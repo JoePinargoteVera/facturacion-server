@@ -2,31 +2,26 @@
 
 namespace App\Http\Requests\Role;
 
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateRoleRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
     public function rules(): array
     {
-        $roleId = $this->route('role');
+        $id = (string) $this->route('id');
 
         return [
-            'name' => ['sometimes','required','string','max:255','unique:roles,name,'],
-            'active' => 'boolean',
+            'name' => ['sometimes', 'required', 'string', 'max:255', Rule::unique('roles', 'name')->ignore($id)],
+            'description' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'active' => ['sometimes', 'boolean'],
+            'permissions' => ['sometimes', 'array'],
+            'permissions.*' => ['uuid', 'exists:permissions,id'],
         ];
     }
 }

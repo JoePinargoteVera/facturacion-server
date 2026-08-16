@@ -15,8 +15,7 @@ class CreateTaxAction
                 'name' => $data['name'],
                 'percentage' => $data['percentage'],
                 'active' => $data['active'] ?? true,
-                'company_id' => $data['company_id'],
-                'sri_code' => $data['sri_code']
+                'sri_code' => $data['sri_code'] ?? null,
             ]);
             return $tax;
         });

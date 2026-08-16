@@ -12,6 +12,7 @@ class UpdatePartnerAction
     {
         return DB::transaction(function () use ($partner, $data) {
             $partner->update([
+                'company_id' => $data['company_id'] ?? $partner->company_id,
                 'type' => $data['type'] ?? $partner->type,
                 'name' => $data['name'] ?? $partner->name,
                 'identification_type' => $data['identification_type'] ?? $partner->identification_type,

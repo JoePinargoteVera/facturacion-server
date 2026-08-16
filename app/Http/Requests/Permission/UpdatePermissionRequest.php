@@ -22,12 +22,12 @@ class UpdatePermissionRequest extends FormRequest
      */
     public function rules(): array
     {
-        $permissionId = $this->route('permission');
+        $permissionId = (string) $this->route('id');
 
         return [
-            'name' => ['sometimes','required','string','max:255','unique:permissions,name,' .$permissionId],
-            'description' => ['sometimes','nullable','string'],
-            'active' => 'boolean',
+            'name' => ['sometimes', 'required', 'string', 'max:255', 'unique:permissions,name,' . $permissionId],
+            'description' => ['sometimes', 'nullable', 'string'],
+            'active' => ['sometimes', 'boolean'],
         ];
     }
 }

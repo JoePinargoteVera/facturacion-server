@@ -16,9 +16,16 @@ class CheckPermission
     public function handle(Request $request, Closure $next, string $permission)
     {
         $user = $request->user();
+        $permissions = array_filter(explode('|', $permission));
 
-        if (!$user || !$user->hasPermission($permission)) {
-            abort(403, 'No tienes permisos para realizar esta acción');
+        if ($user?->isAdmin()) {
+            return $next($request);
+        }
+
+        if (!$user || !collect($permissions)->contains(fn (string $item) => $user->hasPermission($item))) {
+            return response()->json([
+                'message' => 'No tienes permisos para realizar esta accion',
+            ], Response::HTTP_FORBIDDEN);
         }
 
         return $next($request);

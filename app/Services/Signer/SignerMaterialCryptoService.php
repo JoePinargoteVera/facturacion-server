@@ -42,6 +42,7 @@ class SignerMaterialCryptoService
 
     private function encrypt(string $plainText): array
     {
+
         $key = $this->resolveBinaryKey();
         $iv = random_bytes(12);
         $tag = '';
@@ -67,7 +68,7 @@ class SignerMaterialCryptoService
 
     private function resolveBinaryKey(): string
     {
-        $secretBase64 = (string) config('services.xml_signer.request_crypto_secret_base64', '');
+        $secretBase64 = trim((string) config('services.xml_signer.request_crypto_secret_base64', ''));
         if ($secretBase64 === '') {
             throw new RuntimeException(
                 'XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64 es obligatorio cuando XML_SIGNER_REQUEST_CRYPTO_ENABLED=true.'

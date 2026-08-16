@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 
 use App\Models\Concerns\Auditable;
+use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\HasActive;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -17,7 +18,7 @@ use Tymon\JWTAuth\Contracts\JWTSubject;
 class User extends Authenticatable implements JWTSubject
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, HasUuids, Notifiable, HasActive, Auditable;
+    use HasFactory, HasUuids, Notifiable, HasActive, Auditable, BelongsToCompany;
 
     public $incrementing = false;
 
@@ -95,10 +96,21 @@ class User extends Authenticatable implements JWTSubject
 
     public function hasPermission(string $permission): bool
     {
+        if ($this->isAdmin()) {
+            return true;
+        }
+
         return cache()->remember(
             "user_permissions_{$this->id}",
             60,
             fn() => $this->permissions()
         )->contains($permission);
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->roles()
+            ->whereRaw('LOWER(name) = ?', ['admin'])
+            ->exists();
     }
 }

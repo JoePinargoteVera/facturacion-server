@@ -2,37 +2,35 @@
 
 namespace App\Http\Requests\Category;
 
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreCategoryRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'company_id' => $this->input('company_id') ?? $this->user()?->company_id,
+        ]);
+    }
+
     public function rules(): array
     {
         return [
-            'name' => 'required|string|max:255',
-            'active' => 'boolean|default:true',
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'name.required' => 'El nombre de la categoría es requerido.',
-            'name.max' => 'El nombre no puede exceder 255 caracteres.',
+            'company_id' => ['required', 'uuid', 'exists:companies,id'],
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('categories', 'name')->where('company_id', $this->input('company_id')),
+            ],
+            'description' => ['nullable', 'string', 'max:500'],
+            'active' => ['nullable', 'boolean'],
         ];
     }
 }

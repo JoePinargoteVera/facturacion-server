@@ -9,62 +9,46 @@ use App\Http\Requests\Partner\UpdatePartnerRequest;
 use App\Models\Partner;
 use App\Support\ApiResponse;
 use App\support\SerializedData;
+use Illuminate\Http\Request;
 
 class PartnerController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
     public function index()
     {
         $partners = Partner::active()
-            ->get()->map(fn(Partner $partner) => SerializedData::serializePartner($partner));
+            ->orderBy('name')->get()
+            ->map(fn(Partner $partner) => SerializedData::serializePartner($partner));
 
         return ApiResponse::success('Partners obtenidos con exito', $partners);
     }
-
-    /**
-     * Show the form for creating a new resource.
-     */
 
     public function create(StorePartnerRequest $request, CreatePartnerAction $action)
     {
         $data = $request->validated();
         $partner = $action->execute($data);
 
-        return ApiResponse::success('Partner creado con exito', SerializedData::serializePartner($partner));
+        return ApiResponse::success('Partner creado con exito', SerializedData::serializePartner($partner), 201);
     }
 
-    /**
-     * Display the specified resource.
-     */
     public function show(mixed $id)
     {
-        $partner = Partner::active()->where('id', $id)->firstOrFail();
+        $partner = Partner::active()->where('id',$id)->firstOrFail();
 
         return ApiResponse::success('Partner obtenido con exito', SerializedData::serializePartner($partner));
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-
-    public function edit(UpdatePartnerRequest $request, UpdatePartnerAction $action, mixed $id)
+    public function edit(mixed $id, UpdatePartnerRequest $request, UpdatePartnerAction $action)
     {
-        $data = $request->validated();
         $partner = Partner::active()->where('id', $id)->firstOrFail();
-        $updatedPartner = $action->execute($partner, $data);
+        $updatedPartner = $action->execute($partner, $request->validated());
 
         return ApiResponse::success('Partner actualizado con exito', SerializedData::serializePartner($updatedPartner));
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
     public function softDelete(mixed $id)
     {
-        $partner = Partner::active()->where('id', $id)->firstOrFail();
-        $partner->Update(['active' => false]);
+        $partner = Partner::active()->where('id',$id)->firstOrFail();
+        $partner->updateOrFail(['active' => false]);
 
         return ApiResponse::success('Partner eliminado con exito');
     }

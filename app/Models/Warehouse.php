@@ -9,4 +9,15 @@ class Warehouse extends Model
 {
     /** @use HasFactory<\Database\Factories\WarehousesFactory> */
     use HasFactory;
+
+    public $incrementing = false;
+
+    protected $keyType = 'string';
+
+    protected $fillable = [
+        'id',
+        'company_id',
+        'name',
+        'active',
+    ];
 }

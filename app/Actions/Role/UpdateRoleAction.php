@@ -17,13 +17,13 @@ class UpdateRoleAction
                 'active' => $data['active'] ?? $role->active,
             ]);
 
-            if (!empty($data['permissions'])) {
+            if (array_key_exists('permissions', $data) && is_array($data['permissions'])) {
                 $role->permissions()->sync($data['permissions']);
 
                 return $role->load('permissions');
             }
 
-            return $role;
+            return $role->load('permissions');
         });
     }
 }

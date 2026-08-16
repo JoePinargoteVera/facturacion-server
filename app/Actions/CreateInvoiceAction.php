@@ -25,6 +25,10 @@ class CreateInvoiceAction
                 throw new RuntimeException('El cliente no pertenece a la compania indicada.');
             }
 
+            if (!(bool) $partner->active) {
+                throw new RuntimeException('El cliente indicado esta inactivo.');
+            }
+
             $documentId = (string) Str::uuid();
 
             $document = Document::create([
@@ -81,6 +85,10 @@ class CreateInvoiceAction
         if ((string) $product->company_id !== (string) $companyId) {
             throw new RuntimeException("El producto {$productId} no pertenece a la compania de la factura.");
         }
+
+        if (!(bool) $product->active) {
+            throw new RuntimeException("El producto {$productId} esta inactivo.");
+        }
     }
 
     private function ensureTaxBelongsToCompany(?string $taxId, string $companyId): void
@@ -96,6 +104,10 @@ class CreateInvoiceAction
 
         if ((string) $tax->company_id !== (string) $companyId) {
             throw new RuntimeException("El impuesto {$taxId} no pertenece a la compania de la factura.");
+        }
+
+        if (!(bool) $tax->active) {
+            throw new RuntimeException("El impuesto {$taxId} esta inactivo.");
         }
     }
 }

@@ -18,10 +18,14 @@ class StoreProductRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
             'sku' => ['nullable', 'string', 'max:100'],
+            'barcode' => ['nullable', 'string', 'max:100'],
             'category_id' => ['nullable', 'uuid', 'exists:categories,id'],
             'price' => ['nullable', 'numeric', 'gte:0'],
             'cost' => ['nullable', 'numeric', 'gte:0'],
             'is_service' => ['nullable', 'boolean'],
+            'tax_id' => ['nullable', 'uuid', 'exists:taxes,id'],
+            'tax_included' => ['nullable', 'boolean'],
+            'currency' => ['nullable', 'string', 'max:5'],
         ];
     }
 }

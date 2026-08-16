@@ -18,7 +18,7 @@ class StoreTaxRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'percentage' => ['required', 'numeric', 'gte:0', 'lte:100'],
             'sri_code' => ['nullable', 'string', 'max:20'],
-            'is_active' => ['nullable', 'boolean'],
+            'active' => ['nullable', 'boolean'],
         ];
     }
 }

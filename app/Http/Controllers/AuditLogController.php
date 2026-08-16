@@ -3,40 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
-use App\Http\Requests\StoreAuditLogRequest;
-use App\Http\Requests\UpdateAuditLogRequest;
-use Illuminate\Http\Response;
+use App\Support\ApiResponse;
+use Illuminate\Http\Request;
 
 class AuditLogController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    public function index(Request $request)
     {
-        try {
-            $auditLog = AuditLog::all();
-            return response()->json([
-                'data' => $auditLog,
-                'message' => 'los logs de auditoria se han obtenido correctamente',
-                'response' => Response::HTTP_OK
-            ]);
-        } catch (\Throwable $th) {
-            return response()->json([
-                'message' => 'Error al obtener los logs de auditoria',
-                'error' => $th->getMessage(),
-                'response' => Response::HTTP_INTERNAL_SERVER_ERROR
-            ], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
+        $limit = min(max((int) $request->query('limit', 200), 1), 500);
+
+        $auditLogs = AuditLog::query()
+            ->latest()
+            ->limit($limit)
+            ->get();
+
+        return ApiResponse::success('Logs de auditoria obtenidos con exito', $auditLogs);
     }
-
-
-    /**
-     * Display the specified resource.
-     */
-    public function show($table, $id)
-    {
-
-    }
-
 }

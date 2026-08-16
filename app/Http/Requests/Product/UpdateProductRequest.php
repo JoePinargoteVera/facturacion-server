@@ -2,39 +2,49 @@
 
 namespace App\Http\Requests\Product;
 
-use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateProductRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
         return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
     public function rules(): array
     {
-        $productId = $this->route('product');
+        $id = (string) $this->route('id');
+        $companyId = $this->input('company_id') ?? $this->user()?->company_id;
 
         return [
-            'name' => 'sometimes|required|string|max:255',
-            'description' => 'sometimes|nullable|string',
-            'sku' => 'sometimes|nullable|string|max:255|unique:products,sku,' . $productId,
-            'category_id' => 'sometimes|nullable|uuid|exists:categories,id',
-            'price' => 'sometimes|nullable|numeric|min:0',
-            'cost' => 'sometimes|nullable|numeric|min:0',
-            'is_service' => 'sometimes|boolean',
-            'active' => 'sometimes|boolean',
+            'company_id' => ['sometimes', 'required', 'uuid', 'exists:companies,id'],
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'sku' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('products', 'sku')
+                    ->ignore($id)
+                    ->where(fn($query) => $query->where('company_id', $companyId)),
+            ],
+            'barcode' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'category_id' => ['sometimes', 'nullable', 'uuid', 'exists:categories,id'],
+            'type' => ['sometimes', 'in:product,service'],
+            'active' => ['sometimes', 'boolean'],
+            'default_discount_percent' => ['sometimes', 'nullable', 'numeric', 'gte:0', 'lte:100'],
+            'tax_id' => ['sometimes', 'nullable', 'uuid', 'exists:taxes,id'],
+            'tax_included' => ['sometimes', 'boolean'],
+            'metadata' => ['sometimes', 'nullable', 'array'],
+            'price' => ['sometimes', 'nullable', 'numeric', 'gte:0'],
+            'price_type' => ['sometimes', 'nullable', 'in:sale,wholesale,special'],
+            'price_starts_at' => ['sometimes', 'nullable', 'date'],
+            'price_ends_at' => ['sometimes', 'nullable', 'date', 'after_or_equal:price_starts_at'],
+            'currency' => ['sometimes', 'nullable', 'string', 'max:5'],
+            'cost' => ['sometimes', 'nullable', 'numeric', 'gte:0'],
+            'effective_from' => ['sometimes', 'nullable', 'date'],
         ];
     }
-
-
 }

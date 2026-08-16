@@ -9,60 +9,53 @@ use App\Http\Requests\Tax\UpdateTaxRequest;
 use App\Models\Tax;
 use App\Support\ApiResponse;
 use App\support\SerializedData;
+use Illuminate\Http\Request;
 
 class TaxController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
     public function index()
     {
-        $taxes = Tax::ative()->get()
+        $taxes = Tax::active()->get()
             ->map(fn(Tax $tax) => SerializedData::serializeTax($tax));
 
-        ApiResponse::success('Taxes obtenidos con exito', $taxes);
+        return ApiResponse::success('Impuestos obtenidos con exito', $taxes);
     }
 
-    /**
-     * Show the form for creating a new resource.
-     */
     public function create(StoreTaxRequest $request, CreateTaxAction $action)
     {
         $data = $request->validated();
         $tax = $action->execute($data);
 
-        return ApiResponse::success('Impuesto creado con exito', SerializedData::serializeTax($tax));
+        return ApiResponse::success('Impuesto creado con exito', SerializedData::serializeTax($tax), 201);
     }
 
-    /**
-     * Display the specified resource.
-     */
     public function show(mixed $id)
     {
-        $tax = Tax::active()->where('id', $id)->firstOrFail();
+        $tax = Tax::active()
+            ->where('id', $id)
+            ->firstOrFail();
 
         return ApiResponse::success('Impuesto obtenido con exito', SerializedData::serializeTax($tax));
     }
 
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(UpdateTaxRequest $request, UpdateTaxAction $action, mixed $id)
+    public function edit(mixed $id, UpdateTaxRequest $request, UpdateTaxAction $action)
     {
-        $tax = Tax::active()->where('id', $id)->firstOrFail();
-        $data = $request->validated();
-        $updatedTax = $action->execute($tax, $data);
+        $tax = Tax::active()->where('id', $id)
+            ->firstOrFail();
 
-        return ApiResponse::success('Impuesto actulizado con exito', SerializedData::serializeTax($updatedTax));
+        $updatedTax = $action->execute($tax, $request->validated());
+
+        return ApiResponse::success('Impuesto actualizado con exito', SerializedData::serializeTax($updatedTax));
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
     public function softDelete(mixed $id)
     {
-        $tax = Tax::active()->where('id', $id)->firstOrFail();
-        $tax->Update(['active' => false]);
+        $tax = Tax::query()
+            ->where('active', true)
+            ->whereKey($id)
+            ->firstOrFail();
+
+        $tax->update(['active' => false]);
 
         return ApiResponse::success('Impuesto eliminado con exito');
     }

@@ -42,6 +42,12 @@ Configura estas variables en `.env`:
 - `XML_SIGNER_RETRIES` (default `2`)
 - `XML_SIGNER_RETRY_SLEEP_MS` (default `300`)
 - `XML_SIGNER_TOKEN` (opcional)
+- `XML_SIGNER_KEYSTORE_PATH` (opcional, ruta local al `.p12` para no usar `digital_certificates`)
+- `XML_SIGNER_KEYSTORE_PASSWORD` (clave del `.p12`, obligatoria si usas `XML_SIGNER_KEYSTORE_PATH`)
+- `XML_SIGNER_KEY_PASSWORD` (opcional, clave de llave privada; si se omite usa la clave del `.p12`)
+- `XML_SIGNER_KEYSTORE_ALIAS` (opcional)
+- `XML_SIGNER_KEYSTORE_TYPE` (default `pkcs12`)
+- `XML_SIGNER_FULL_CHAIN` (default `true`)
 - `XML_SIGNER_REQUEST_CRYPTO_ENABLED` (default `false`)
 - `XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64` (llave AES Base64 para cifrar `signerMaterial`)
 
@@ -81,6 +87,8 @@ Base: `/api/setup`
 - `POST /api/setup/certificates`
 
 `POST /api/setup/certificates` recibe el `.p12` en Base64 y su clave; el backend lo guarda encriptado y lo usa para firmar cada factura al llamar al microservicio de firma.
+
+Si no quieres guardar el certificado en base de datos, configura `XML_SIGNER_KEYSTORE_PATH` y `XML_SIGNER_KEYSTORE_PASSWORD` en `.env`. Cuando esas variables existan, el backend usara ese archivo local como material de firma antes de consultar `digital_certificates`.
 
 ### Endpoints de facturacion
 
