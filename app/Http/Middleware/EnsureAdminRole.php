@@ -13,11 +13,12 @@ class EnsureAdminRole
         $user = $request->user();
 
         if (! $user) {
-            return response()->json(['message' => 'No autenticado'], 401);
+            return response()->json(['message' => 'No autenticado',
+            'user' => $user], 401);
         }
 
         if (! $user->isAdmin()) {
-            return response()->json(['message' => 'Acceso restringido para administradores'], 403);
+            return response()->json(['message' => 'Acceso restringido para administradores', 'user' => $user->isAdmin() ], 403);
         }
 
         return $next($request);
