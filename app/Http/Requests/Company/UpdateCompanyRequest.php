@@ -23,13 +23,13 @@ class UpdateCompanyRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['sometimes','nullable', 'string', 'max:255'],
-            'trade_name' => ['sometimes','nullable', 'string', 'max:255'],
-            'ruc' => ['sometimes','nullable', 'string', 'size:13', 'unique:companies,ruc'],
-            'email' => ['sometimes','nullable', 'email', 'max:255'],
-            'phone' => ['sometimes','nullable', 'string', 'max:50'],
-            'address' => ['sometimes','nullable', 'string', 'max:1000'],
-            'environment' => ['sometimes','nullable', 'in:test,prod'],
+            'name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'trade_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'ruc' => ['sometimes', 'nullable', 'string', 'size:13', 'unique:companies,ruc'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'address' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'environment' => ['sometimes', 'nullable', 'in:test,prod'],
         ];
     }
 }

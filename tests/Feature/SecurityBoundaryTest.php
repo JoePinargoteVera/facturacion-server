@@ -1,0 +1,92 @@
+<?php
+
+use App\Models\Company;
+use App\Models\DigitalCertificate;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Tymon\JWTAuth\Facades\JWTAuth;
+
+uses(RefreshDatabase::class);
+
+it('creates a new company during registration instead of accepting company or role identifiers', function (): void {
+    $existingCompany = Company::factory()->create();
+    $existingRole = Role::query()->create([
+        'id' => (string) Str::uuid(),
+        'name' => 'Existing role',
+        'active' => true,
+    ]);
+
+    $this->postJson('/api/auth/register', [
+        'name' => 'Intruso',
+        'email' => 'intruso@example.test',
+        'password' => 'password-seguro',
+        'company_name' => 'Empresa nueva',
+        'company_ruc' => '1799999999001',
+        'company_id' => $existingCompany->id,
+        'role_id' => $existingRole->id,
+    ])->assertUnprocessable()
+        ->assertJsonStructure([
+            'error' => ['company_id', 'role_id'],
+        ]);
+
+    expect(User::query()->where('email', 'intruso@example.test')->exists())->toBeFalse();
+
+    $response = $this->postJson('/api/auth/register', [
+        'name' => 'Propietaria',
+        'email' => 'owner@example.test',
+        'password' => 'password-seguro',
+        'company_name' => 'Tenant seguro',
+        'company_ruc' => '1799999999002',
+    ])->assertCreated()
+        ->assertJsonPath('user.email', 'owner@example.test')
+        ->assertJsonPath('user.is_admin', true);
+
+    $user = User::query()->withoutGlobalScopes()->where('email', 'owner@example.test')->firstOrFail();
+
+    expect($user->company_id)->not->toBe($existingCompany->id)
+        ->and($user->company->ruc)->toBe('1799999999002')
+        ->and($user->roles()->where('name', 'Admin')->exists())->toBeTrue()
+        ->and($response->json('token'))->toBeString();
+});
+
+it('requires authentication for setup endpoints and never trusts a requested company id', function (): void {
+    $companyA = Company::factory()->create();
+    $companyB = Company::factory()->create();
+    $user = User::factory()->for($companyA)->create();
+
+    $adminRole = Role::query()->create([
+        'id' => (string) Str::uuid(),
+        'name' => 'Admin',
+        'active' => true,
+    ]);
+    $user->roles()->attach($adminRole->id);
+
+    DigitalCertificate::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $companyB->id,
+        'file' => 'certificate-b',
+        'password_encrypted' => 'encrypted',
+        'active' => true,
+        'is_active' => true,
+        'expires_at' => now()->addYear()->toDateString(),
+    ]);
+
+    $this->getJson('/api/setup/companies')->assertUnauthorized();
+
+    $headers = [
+        'Authorization' => 'Bearer '.JWTAuth::fromUser($user),
+    ];
+
+    $this->withHeaders($headers)
+        ->getJson("/api/setup/companies?company_id={$companyB->id}")
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $companyA->id);
+
+    $this->withHeaders($headers)
+        ->getJson("/api/setup/certificates?company_id={$companyB->id}")
+        ->assertOk()
+        ->assertJsonCount(0, 'data');
+});

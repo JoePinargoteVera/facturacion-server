@@ -9,14 +9,13 @@ use App\Http\Requests\Tax\UpdateTaxRequest;
 use App\Models\Tax;
 use App\Support\ApiResponse;
 use App\support\SerializedData;
-use Illuminate\Http\Request;
 
 class TaxController extends Controller
 {
     public function index()
     {
         $taxes = Tax::active()->get()
-            ->map(fn(Tax $tax) => SerializedData::serializeTax($tax));
+            ->map(fn (Tax $tax) => SerializedData::serializeTax($tax));
 
         return ApiResponse::success('Impuestos obtenidos con exito', $taxes);
     }

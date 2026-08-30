@@ -20,15 +20,9 @@ class CategoryController extends Controller
             ->withCount('products')
             ->orderBy('name');
 
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        } elseif ($request->user()?->company_id) {
-            $query->where('company_id', $request->user()->company_id);
-        }
-
         $categories = $query
             ->get()
-            ->map(fn(Category $category) => SerializedData::serializeCategory($category));
+            ->map(fn (Category $category) => SerializedData::serializeCategory($category));
 
         return ApiResponse::success('Categorias obtenidas con exito', $categories);
     }

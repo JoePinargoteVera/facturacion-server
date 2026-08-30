@@ -36,13 +36,14 @@ return [
     ],
 
     'sri' => [
+        'environment' => env('SRI_ENVIRONMENT', 'test'),
         'wsdl_recepcion' => env('SRI_WSDL_RECEPCION'),
         'wsdl_autorizacion' => env('SRI_WSDL_AUTORIZACION'),
         'emission_type' => env('SRI_EMISSION_TYPE', '1'),
         'obligado_contabilidad' => env('SRI_OBLIGADO_CONTABILIDAD', 'NO'),
         'default_payment_code' => env('SRI_DEFAULT_PAYMENT_CODE', '01'),
-        'authorization_attempts' => (int) env('SRI_AUTHORIZATION_ATTEMPTS', 5),
-        'authorization_wait_ms' => (int) env('SRI_AUTHORIZATION_WAIT_MS', 1500),
+        'authorization_retry_seconds' => (int) env('SRI_AUTHORIZATION_RETRY_SECONDS', 15),
+        'retry_seconds' => (int) env('SRI_RETRY_SECONDS', 15),
         'soap_connection_timeout' => (int) env('SRI_SOAP_CONNECTION_TIMEOUT', 15),
     ],
 
@@ -59,7 +60,7 @@ return [
         'keystore_alias' => env('XML_SIGNER_KEYSTORE_ALIAS'),
         'keystore_type' => env('XML_SIGNER_KEYSTORE_TYPE', 'pkcs12'),
         'full_chain' => filter_var(env('XML_SIGNER_FULL_CHAIN', true), FILTER_VALIDATE_BOOL),
-        'request_crypto_enabled' => filter_var(env('XML_SIGNER_REQUEST_CRYPTO_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'request_crypto_enabled' => filter_var(env('XML_SIGNER_REQUEST_CRYPTO_ENABLED', true), FILTER_VALIDATE_BOOL),
         'request_crypto_secret_base64' => env('XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64'),
     ],
 

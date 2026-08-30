@@ -22,7 +22,6 @@ return new class extends Migration
             $table->json('old_data')->nullable();
             $table->json('new_data')->nullable();
 
-
             $table->ipAddress('ip')->nullable();
             $table->text('user_agent')->nullable();
 

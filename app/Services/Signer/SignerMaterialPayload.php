@@ -11,8 +11,7 @@ class SignerMaterialPayload
         public readonly ?string $alias = null,
         public readonly string $keystoreType = 'pkcs12',
         public readonly bool $fullChain = true
-    ) {
-    }
+    ) {}
 
     public function toArray(): array
     {

@@ -2,16 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
+use App\Models\Concerns\BelongsToCompany;
+use Database\Factories\DocumentsFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Document extends Model
 {
-    /** @use HasFactory<\Database\Factories\DocumentsFactory> */
-    use HasFactory, HasUuids;
+    /** @use HasFactory<DocumentsFactory> */
+    use Auditable, BelongsToCompany, HasFactory, HasUuids;
 
     public $incrementing = false;
 
@@ -19,13 +23,30 @@ class Document extends Model
 
     protected $guarded = [];
 
+    /** @var list<string> */
+    protected array $auditIgnore = [
+        'issued_snapshot',
+        'sri_response',
+    ];
+
     protected $casts = [
         'issue_date' => 'date',
+        'due_date' => 'date',
+        'payment_terms_days' => 'integer',
+        'payment_schedule' => 'array',
         'sri_response' => 'array',
         'sri_authorization_date' => 'datetime',
+        'inventory_applied_at' => 'datetime',
+        'inventory_reversed_at' => 'datetime',
+        'issued_snapshot' => 'array',
+        'issued_at' => 'datetime',
+        'cancelled_at' => 'datetime',
+        'discount_total' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'tax_total' => 'decimal:2',
         'total' => 'decimal:2',
+        'paid_amount' => 'decimal:2',
+        'balance' => 'decimal:2',
     ];
 
     public function company(): BelongsTo
@@ -48,8 +69,18 @@ class Document extends Model
         return $this->hasMany(Payment::class);
     }
 
+    public function receivables(): HasMany
+    {
+        return $this->hasMany(Receivable::class)->orderBy('installment_number');
+    }
+
     public function sriLogs(): HasMany
     {
         return $this->hasMany(SriLog::class);
+    }
+
+    public function sriProcess(): HasOne
+    {
+        return $this->hasOne(SriProcess::class);
     }
 }

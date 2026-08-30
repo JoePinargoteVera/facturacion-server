@@ -2,6 +2,15 @@
 
 namespace App\Providers;
 
+use App\Tenancy\TenantContext;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 
@@ -12,7 +21,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(TenantContext::class);
     }
 
     /**
@@ -20,12 +29,33 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        Model::creating(function ($model): void {
+            if (! $model->getKey()) {
+                $model->{$model->getKeyName()} = (string) Str::uuid();
+            }
+        });
 
-        \Illuminate\Database\Eloquent\Model::creating(function ($model) {
-        if (!$model->getKey()) {
-            $model->{$model->getKeyName()} = (string) Str::uuid();
+        RateLimiter::for('login', function (Request $request): array {
+            $email = Str::lower((string) $request->input('email'));
+
+            return [
+                Limit::perMinute(20)->by('login-ip:'.$request->ip()),
+                Limit::perMinute(5)->by('login-account:'.$email.'|'.$request->ip()),
+            ];
+        });
+
+        RateLimiter::for('refresh', fn (Request $request): Limit => Limit::perMinute(10)
+            ->by('refresh:'.$request->ip()));
+
+        $slowQueryThreshold = (int) config('operations.slow_query_ms', 750);
+        if ($slowQueryThreshold > 0) {
+            DB::whenQueryingForLongerThan($slowQueryThreshold, function (Connection $connection, QueryExecuted $event): void {
+                Log::warning('database.slow_query', [
+                    'connection' => $connection->getName(),
+                    'duration_ms' => round($event->time, 2),
+                    'sql' => $event->sql,
+                ]);
+            });
         }
-    });
     }
 }

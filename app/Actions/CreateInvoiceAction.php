@@ -1,113 +1,84 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Actions;
 
 use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Partner;
-use App\Models\Product;
-use App\Models\Tax;
+use App\Services\InvoiceCalculationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 
-class CreateInvoiceAction
+final readonly class CreateInvoiceAction
 {
+    public function __construct(private InvoiceCalculationService $calculationService) {}
+
+    /** @param array<string, mixed> $data */
     public function execute(array $data): Document
     {
-        return DB::transaction(function () use ($data) {
-            $partner = Partner::query()->find($data['partner_id']);
-            if (!$partner) {
-                throw new RuntimeException('El cliente indicado no existe.');
+        return DB::transaction(function () use ($data): Document {
+            $partner = Partner::query()
+                ->whereKey($data['partner_id'])
+                ->where('company_id', $data['company_id'])
+                ->where('active', true)
+                ->first();
+
+            if (! $partner) {
+                throw new RuntimeException('El cliente no existe, esta inactivo o pertenece a otra empresa.');
             }
 
-            if ((string) $partner->company_id !== (string) $data['company_id']) {
-                throw new RuntimeException('El cliente no pertenece a la compania indicada.');
-            }
-
-            if (!(bool) $partner->active) {
-                throw new RuntimeException('El cliente indicado esta inactivo.');
-            }
+            $calculation = $this->calculationService->calculate(
+                (string) $data['company_id'],
+                $data['items'],
+                (string) ($data['currency'] ?? 'USD'),
+            );
 
             $documentId = (string) Str::uuid();
-
-            $document = Document::create([
+            $document = Document::query()->create([
                 'id' => $documentId,
                 'company_id' => $data['company_id'],
                 'type' => 'invoice',
                 'partner_id' => $data['partner_id'],
-                'number' => 'DRAFT-' . substr($documentId, 0, 8),
+                'number' => 'DRAFT-'.substr($documentId, 0, 8),
                 'issue_date' => $data['issue_date'] ?? now(),
-                'currency' => $data['currency'] ?? 'USD',
+                'currency' => $calculation->currency,
                 'status' => 'draft',
+                'discount_total' => $calculation->discountTotal,
+                'subtotal' => $calculation->subtotal,
+                'tax_total' => $calculation->taxTotal,
+                'total' => $calculation->total,
+                'payment_terms_days' => $data['payment_terms_days'] ?? 0,
+                'due_date' => $data['due_date'] ?? null,
+                'payment_schedule' => $data['installments'] ?? null,
+                'paid_amount' => '0.00',
+                'balance' => $calculation->total,
+                'payment_status' => 'unpaid',
             ]);
 
-            foreach ($data['items'] as $item) {
-                $productId = $item['product_id'] ?? null;
-                $taxId = $item['tax_id'] ?? null;
-
-                $this->ensureProductBelongsToCompany($productId, $data['company_id']);
-                $this->ensureTaxBelongsToCompany($taxId, $data['company_id']);
-
-                $quantity = (float) $item['quantity'];
-                $unitPrice = (float) $item['unit_price'];
-                $discount = (float) ($item['discount'] ?? 0);
-                $subtotal = max(0, round(($quantity * $unitPrice) - $discount, 2));
-
-                DocumentItem::create([
+            foreach ($calculation->lines as $line) {
+                DocumentItem::query()->create([
                     'id' => (string) Str::uuid(),
                     'document_id' => $document->id,
-                    'product_id' => $productId,
-                    'tax_id' => $taxId,
-                    'description' => $item['description'],
-                    'quantity' => $quantity,
-                    'unit_price' => $unitPrice,
-                    'discount' => $discount,
-                    'subtotal' => $subtotal,
+                    'product_id' => $line->productId,
+                    'tax_id' => $line->taxId,
+                    'description' => $line->description,
+                    'quantity' => $line->quantity,
+                    'source_unit_price' => $line->sourceUnitPrice,
+                    'source_discount' => $line->sourceDiscount,
+                    'tax_included' => $line->taxIncluded,
+                    'unit_price' => $line->unitPrice,
+                    'discount' => $line->discount,
+                    'subtotal' => $line->subtotal,
+                    'tax_rate' => $line->taxRate,
+                    'tax_amount' => $line->taxAmount,
+                    'total' => $line->total,
                 ]);
             }
 
             return $document->fresh(['company', 'partner', 'items.tax', 'items.product']);
         });
-    }
-
-    private function ensureProductBelongsToCompany(?string $productId, string $companyId): void
-    {
-        if (!$productId) {
-            return;
-        }
-
-        $product = Product::query()->find($productId);
-        if (!$product) {
-            throw new RuntimeException("No existe el producto {$productId}.");
-        }
-
-        if ((string) $product->company_id !== (string) $companyId) {
-            throw new RuntimeException("El producto {$productId} no pertenece a la compania de la factura.");
-        }
-
-        if (!(bool) $product->active) {
-            throw new RuntimeException("El producto {$productId} esta inactivo.");
-        }
-    }
-
-    private function ensureTaxBelongsToCompany(?string $taxId, string $companyId): void
-    {
-        if (!$taxId) {
-            return;
-        }
-
-        $tax = Tax::query()->find($taxId);
-        if (!$tax) {
-            throw new RuntimeException("No existe el impuesto {$taxId}.");
-        }
-
-        if ((string) $tax->company_id !== (string) $companyId) {
-            throw new RuntimeException("El impuesto {$taxId} no pertenece a la compania de la factura.");
-        }
-
-        if (!(bool) $tax->active) {
-            throw new RuntimeException("El impuesto {$taxId} esta inactivo.");
-        }
     }
 }

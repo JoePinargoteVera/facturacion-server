@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\DigitalCertificates;
 use App\Http\Requests\StoreDigitalCertificatesRequest;
 use App\Http\Requests\UpdateDigitalCertificatesRequest;
+use App\Models\DigitalCertificates;
 
 class DigitalCertificatesController extends Controller
 {

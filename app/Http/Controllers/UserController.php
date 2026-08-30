@@ -48,7 +48,7 @@ class UserController extends Controller
     public function softDelete(mixed $id)
     {
         $user = User::active()
-            ->where('id',$id)
+            ->where('id', $id)
             ->firstOrFail();
 
         $user->updateOrFail(['active' => false]);

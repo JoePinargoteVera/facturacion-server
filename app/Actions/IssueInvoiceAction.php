@@ -2,23 +2,29 @@
 
 namespace App\Actions;
 
+use App\Domain\Billing\DocumentStateException;
+use App\Domain\Billing\DocumentStateMachine;
+use App\Domain\Billing\DocumentStatus;
+use App\Domain\Billing\SriPipelineState;
+use App\Jobs\ProcessSriInvoice;
 use App\Models\Document;
-use App\Models\Inventory;
-use App\Models\InventoryMovement;
-use App\Models\Product;
+use App\Models\SriProcess;
+use App\Services\InventoryCostingService;
 use App\Services\InvoiceService;
-use App\Services\SriService;
+use App\Services\InvoiceSnapshotService;
+use App\Services\ReceivableService;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class IssueInvoiceAction
 {
     public function __construct(
         private InvoiceService $invoiceService,
-        private SriService $sriService
-    ) {
-    }
+        private DocumentStateMachine $stateMachine,
+        private InvoiceSnapshotService $snapshotService,
+        private InventoryCostingService $costingService,
+        private ReceivableService $receivableService,
+    ) {}
 
     public function execute(Document $doc): Document
     {
@@ -29,7 +35,7 @@ class IssueInvoiceAction
                 ->lockForUpdate()
                 ->first();
 
-            if (!$document) {
+            if (! $document) {
                 throw new RuntimeException('No existe el documento a emitir.');
             }
 
@@ -43,17 +49,22 @@ class IssueInvoiceAction
                 throw new RuntimeException('No se puede emitir una factura sin items.');
             }
 
-            if ($document->status === 'cancelled') {
-                throw new RuntimeException('No se puede emitir una factura anulada.');
-            }
-
             if ($document->sri_status === 'authorized' || $document->status === 'authorized') {
                 return $document;
             }
 
-            $this->invoiceService->calculateTotals($document);
+            $status = $this->stateMachine->statusOf($document);
 
-            $requiresNumbering = $document->status === 'draft'
+            if (! in_array($status, [DocumentStatus::Draft, DocumentStatus::Issued, DocumentStatus::Rejected], true)) {
+                throw new DocumentStateException("No se puede emitir una factura en estado {$status->value}.");
+            }
+
+            if ($status === DocumentStatus::Draft) {
+                $this->invoiceService->calculateTotals($document);
+                $document->refresh()->load(['company', 'partner', 'items.tax', 'items.product']);
+            }
+
+            $requiresNumbering = $status === DocumentStatus::Draft
                 || str_starts_with((string) $document->number, 'DRAFT-')
                 || empty($document->access_key)
                 || empty($document->establishment)
@@ -73,29 +84,82 @@ class IssueInvoiceAction
                 );
             }
 
-            $this->applyInventoryMovements($document);
+            if ($status === DocumentStatus::Draft && $document->inventory_applied_at === null) {
+                $this->applyInventoryMovements($document);
+                $document->inventory_applied_at = now();
+            }
 
-            $document->status = 'issued';
             $document->sri_status = 'processing';
-            $document->save();
 
-            return $document->fresh(['company', 'partner', 'items.tax', 'items.product']);
+            if ($document->issued_snapshot === null) {
+                $document->issued_snapshot = $this->snapshotService->capture($document);
+            }
+
+            if ($status === DocumentStatus::Draft || $status === DocumentStatus::Rejected) {
+                $this->stateMachine->transition(
+                    $document,
+                    DocumentStatus::Issued,
+                    $status === DocumentStatus::Rejected ? 'Reintento de envio al SRI.' : 'Emision de factura.',
+                    auth()->id(),
+                );
+            } else {
+                $document->save();
+            }
+
+            $this->receivableService->createForInvoice($document);
+
+            $process = SriProcess::query()->firstOrNew([
+                'document_id' => $document->id,
+            ]);
+            $shouldDispatch = ! $process->exists
+                || in_array($process->state, [
+                    SriPipelineState::Received,
+                    SriPipelineState::Pending,
+                    SriPipelineState::Failed,
+                    SriPipelineState::Rejected,
+                ], true);
+
+            if (! $process->exists) {
+                $process->forceFill([
+                    'company_id' => $document->company_id,
+                    'state' => SriPipelineState::Queued,
+                    'stage' => 'queued',
+                    'attempts' => 0,
+                ]);
+            } elseif (in_array($process->state, [SriPipelineState::Failed, SriPipelineState::Rejected], true)) {
+                $process->forceFill([
+                    'state' => SriPipelineState::Queued,
+                    'stage' => 'queued',
+                    'reception_accepted_at' => null,
+                    'next_attempt_at' => null,
+                    'finished_at' => null,
+                    'last_error' => null,
+                ]);
+            }
+
+            $process->save();
+            if ($shouldDispatch) {
+                ProcessSriInvoice::dispatch(
+                    (string) $document->company_id,
+                    (string) $document->id,
+                )->afterCommit();
+            }
+
+            return $document->fresh(['company', 'partner', 'items.tax', 'items.product', 'receivables']);
         });
 
         if ($document->sri_status === 'authorized' || $document->status === 'authorized') {
             return $document;
         }
 
-        $this->sriService->process($document);
-
-        return $document->fresh(['company', 'partner', 'items.tax', 'items.product', 'sriLogs']);
+        return $document->fresh(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
     }
 
     private function applyInventoryMovements(Document $document): void
     {
         foreach ($document->items as $item) {
             $product = $item->product;
-            if (!$product || $product->type !== 'product') {
+            if (! $product || $product->type !== 'product') {
                 continue;
             }
 
@@ -104,46 +168,20 @@ class IssueInvoiceAction
                 continue;
             }
 
-            $inventory = Inventory::query()
-                ->where('product_id', $product->id)
-                ->whereNull('warehouse_id')
-                ->lockForUpdate()
-                ->first();
-
-            if (!$inventory) {
-                $inventory = Inventory::query()->create([
-                    'id' => (string) Str::uuid(),
-                    'product_id' => $product->id,
-                    'warehouse_id' => null,
-                    'stock' => 0,
-                    'reserved_stock' => 0,
-                    'min_stock' => null,
-                ]);
-            }
-
-            $nextStock = $inventory->stock - $quantity;
-            if ($nextStock < 0) {
-                throw new RuntimeException("No hay stock suficiente para {$product->name}.");
-            }
-
-            $inventory->fill([
-                'stock' => $nextStock,
-                'reserved_stock' => $inventory->reserved_stock,
-            ]);
-            $inventory->save();
-
-            InventoryMovement::query()->create([
-                'id' => (string) Str::uuid(),
-                'product_id' => $product->id,
-                'warehouse_id' => null,
-                'type' => 'out',
-                'quantity' => $quantity,
-                'batch' => null,
+            $cost = $this->costingService->issue($product, $quantity, null, [
                 'reason' => 'Venta por factura',
                 'reference_id' => $document->id,
                 'reference_type' => Document::class,
                 'movement_date' => now(),
             ]);
+
+            $item->forceFill([
+                'unit_cost_snapshot' => $cost['unit_cost'],
+                'cost_total_snapshot' => $cost['cost_total'],
+                'cost_snapshot_source' => 'weighted_average',
+                'cost_snapshot_estimated' => $cost['estimated'],
+                'cost_snapshot_at' => now(),
+            ])->save();
         }
     }
 }

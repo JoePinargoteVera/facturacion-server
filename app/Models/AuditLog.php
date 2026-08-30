@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use Database\Factories\AuditLogsFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class AuditLog extends Model
 {
-    /** @use HasFactory<\Database\Factories\AuditLogsFactory> */
+    /** @use HasFactory<AuditLogsFactory> */
     use HasFactory, HasUuids;
 
     public $incrementing = false;

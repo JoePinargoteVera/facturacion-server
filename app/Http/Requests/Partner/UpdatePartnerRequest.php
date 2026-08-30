@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Partner;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdatePartnerRequest extends FormRequest
 {
@@ -23,16 +24,23 @@ class UpdatePartnerRequest extends FormRequest
             $identificationType = 'passport';
         }
 
-        $this->merge([
+        $prepared = [
             'identification_type' => $identificationType,
-        ]);
+            'identification' => is_string($this->input('identification')) ? trim($this->input('identification')) : $this->input('identification'),
+        ];
+        if (! $this->has('roles') && $this->filled('type')) {
+            $prepared['roles'] = [$this->input('type')];
+        }
+        $this->merge($prepared);
     }
 
     public function rules(): array
     {
         return [
-            'company_id' => ['sometimes', 'required', 'uuid', 'exists:companies,id'],
+            'company_id' => ['sometimes', 'uuid', Rule::in([(string) $this->user()?->company_id])],
             'type' => ['sometimes', 'required', 'in:customer,supplier'],
+            'roles' => ['sometimes', 'required', 'array', 'min:1', 'max:2'],
+            'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'identification_type' => ['sometimes', 'nullable', 'in:ci,ruc,passport'],
             'identification' => ['sometimes', 'nullable', 'string', 'max:20'],

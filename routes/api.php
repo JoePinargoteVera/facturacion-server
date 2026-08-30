@@ -5,44 +5,62 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CompanyController;
+use App\Http\Controllers\CompanyInvitationController;
+use App\Http\Controllers\ExpenseAttachmentController;
+use App\Http\Controllers\ExpenseCatalogController;
+use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\ExpenseRecurrenceController;
+use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\InvoiceWorkflowController;
+use App\Http\Controllers\OutgoingPaymentController;
 use App\Http\Controllers\PartnerController;
+use App\Http\Controllers\PayableController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\PurchaseAttachmentController;
+use App\Http\Controllers\PurchaseController;
+use App\Http\Controllers\ReceivableController;
+use App\Http\Controllers\ReportingController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\TaxController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\WarehouseController;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('setup')->group(function () {
-    Route::get('companies', [BillingSetupController::class, 'listCompanies']);
-    Route::post('companies', [BillingSetupController::class, 'storeCompany']);
-
-    Route::get('partners', [BillingSetupController::class, 'listPartners']);
-    Route::post('partners', [BillingSetupController::class, 'storePartner']);
-
-    Route::get('taxes', [BillingSetupController::class, 'listTaxes']);
-    Route::post('taxes', [BillingSetupController::class, 'storeTax']);
-
-    Route::get('products', [BillingSetupController::class, 'listProducts']);
-    Route::post('products', [BillingSetupController::class, 'storeProduct']);
-
-    Route::get('sequences', [BillingSetupController::class, 'listSequences']);
-    Route::post('sequences', [BillingSetupController::class, 'storeSequence']);
-
-    Route::get('certificates', [BillingSetupController::class, 'listCertificates']);
-    Route::post('certificates', [BillingSetupController::class, 'storeCertificate']);
-});
-
 Route::prefix('auth')->group(function () {
-    Route::post('register', [AuthController::class, 'register']);
-    Route::post('login', [AuthController::class, 'login']);
-    Route::post('refresh', [AuthController::class, 'refresh']);
-    Route::post('logout', [AuthController::class, 'logout'])->middleware('jwt');
-    Route::get('me', [AuthController::class, 'me'])->middleware('jwt');
+    Route::post('register', [AuthController::class, 'register'])->middleware('throttle:3,1');
+    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('refresh', [AuthController::class, 'refresh'])->middleware('throttle:refresh');
+    Route::get('invitations/{token}', [AuthController::class, 'invitation'])->middleware('throttle:20,1');
+    Route::post('invitations/accept', [AuthController::class, 'acceptInvitation'])->middleware('throttle:5,1');
+    Route::post('logout', [AuthController::class, 'logout'])->middleware(['jwt', 'tenant']);
+    Route::get('me', [AuthController::class, 'me'])->middleware(['jwt', 'tenant']);
 });
 
-Route::middleware('jwt')->group(function () {
+Route::middleware(['jwt', 'tenant'])->group(function () {
+    Route::get('dashboard', [ReportingController::class, 'dashboard'])->middleware('permission:dashboard.view');
+    Route::get('reports/analytics', [ReportingController::class, 'analytics'])->middleware('permission:reports.view');
+
+    Route::prefix('setup')->group(function () {
+        Route::get('companies', [BillingSetupController::class, 'listCompanies']);
+
+        Route::get('partners', [BillingSetupController::class, 'listPartners'])->middleware('permission:partners.read');
+        Route::post('partners', [BillingSetupController::class, 'storePartner'])->middleware('permission:partners.create');
+
+        Route::get('taxes', [BillingSetupController::class, 'listTaxes']);
+        Route::post('taxes', [BillingSetupController::class, 'storeTax'])->middleware('admin');
+
+        Route::get('products', [BillingSetupController::class, 'listProducts'])->middleware('permission:products.read');
+        Route::post('products', [BillingSetupController::class, 'storeProduct'])->middleware('permission:products.create');
+
+        Route::get('sequences', [BillingSetupController::class, 'listSequences'])->middleware('admin');
+        Route::post('sequences', [BillingSetupController::class, 'storeSequence'])->middleware('admin');
+
+        Route::get('certificates', [BillingSetupController::class, 'listCertificates'])->middleware('admin');
+        Route::post('certificates', [BillingSetupController::class, 'storeCertificate'])->middleware('admin');
+    });
+
     Route::prefix('partners')->group(function () {
         Route::get('/', [PartnerController::class, 'index'])->middleware('permission:partners.read');
         Route::post('/', [PartnerController::class, 'create'])->middleware('permission:partners.create');
@@ -59,12 +77,10 @@ Route::middleware('jwt')->group(function () {
         Route::delete('/{id}', [CategoryController::class, 'softDelete'])->middleware('permission:categories.delete');
     });
 
-    Route::prefix('companies')->group(function () {
+    Route::prefix('companies')->middleware('admin')->group(function () {
         Route::get('/', [CompanyController::class, 'index']);
-        Route::post('/', [CompanyController::class, 'create']);
         Route::get('/{id}', [CompanyController::class, 'show']);
         Route::put('/{id}', [CompanyController::class, 'edit']);
-        Route::delete('/{id}', [CompanyController::class, 'softDelete']);
     });
 
     Route::prefix('products')->group(function () {
@@ -91,14 +107,119 @@ Route::middleware('jwt')->group(function () {
 
     Route::prefix('invoices')->group(function () {
         Route::get('/', [InvoiceWorkflowController::class, 'index'])->middleware('permission:documents.read');
-        Route::post('/', [InvoiceWorkflowController::class, 'store'])->middleware('permission:documents.create');
+        Route::post('preview', [InvoiceWorkflowController::class, 'preview'])->middleware('permission:documents.create');
+        Route::post('/', [InvoiceWorkflowController::class, 'store'])
+            ->middleware(['permission:documents.create', 'idempotency'])
+            ->name('invoices.store');
         Route::get('{document}', [InvoiceWorkflowController::class, 'show'])->middleware('permission:documents.read');
+        Route::get('{document}/sri-status', [InvoiceWorkflowController::class, 'sriStatus'])->middleware('permission:documents.read');
+        Route::put('{document}', [InvoiceWorkflowController::class, 'update'])->middleware('permission:documents.update');
         Route::get('{document}/xml', [InvoiceWorkflowController::class, 'xml'])->middleware('permission:documents.read');
-        Route::post('{document}/issue', [InvoiceWorkflowController::class, 'issue'])->middleware('permission:documents.issue');
+        Route::post('{document}/issue', [InvoiceWorkflowController::class, 'issue'])
+            ->middleware(['permission:documents.issue', 'idempotency'])
+            ->name('invoices.issue');
+        Route::post('{document}/sri-retry', [InvoiceWorkflowController::class, 'retrySri'])
+            ->middleware(['permission:documents.issue', 'idempotency'])
+            ->name('invoices.sri.retry');
+        Route::post('{document}/cancel', [InvoiceWorkflowController::class, 'cancel'])->middleware('permission:documents.cancel');
+    });
+
+    Route::prefix('receivables')->group(function () {
+        Route::get('/', [ReceivableController::class, 'index'])->middleware('permission:receivables.read');
+        Route::get('aging', [ReceivableController::class, 'aging'])->middleware('permission:receivables.read');
+    });
+
+    Route::prefix('payments')->group(function () {
+        Route::get('/', [PaymentController::class, 'index'])->middleware('permission:payments.read');
+        Route::post('/', [PaymentController::class, 'store'])
+            ->middleware(['permission:payments.create', 'idempotency'])
+            ->name('payments.store');
+        Route::get('{payment}', [PaymentController::class, 'show'])->middleware('permission:payments.read');
+        Route::post('{payment}/allocations', [PaymentController::class, 'allocate'])
+            ->middleware(['permission:payments.create', 'idempotency'])
+            ->name('payments.allocate');
+        Route::post('{payment}/reverse', [PaymentController::class, 'reverse'])
+            ->middleware(['permission:payments.reverse', 'idempotency'])
+            ->name('payments.reverse');
+    });
+
+    Route::prefix('warehouses')->group(function () {
+        Route::get('/', [WarehouseController::class, 'index'])->middleware('permission:inventory.read|purchases.read');
+    });
+
+    Route::get('inventory', [InventoryController::class, 'index'])->middleware('permission:inventory.read');
+
+    Route::prefix('purchases')->group(function () {
+        Route::get('/', [PurchaseController::class, 'index'])->middleware('permission:purchases.read');
+        Route::post('/', [PurchaseController::class, 'store'])->middleware(['permission:purchases.create', 'idempotency'])->name('purchases.store');
+        Route::get('{purchase}', [PurchaseController::class, 'show'])->middleware('permission:purchases.read');
+        Route::put('{purchase}', [PurchaseController::class, 'update'])->middleware('permission:purchases.update');
+        Route::post('{purchase}/receive', [PurchaseController::class, 'receive'])->middleware(['permission:purchases.receive', 'idempotency'])->name('purchases.receive');
+        Route::post('{purchase}/cancel', [PurchaseController::class, 'cancel'])->middleware('permission:purchases.cancel');
+        Route::post('{purchase}/returns', [PurchaseController::class, 'returnPurchase'])->middleware(['permission:purchases.return', 'idempotency'])->name('purchases.return');
+        Route::post('{purchase}/attachments', [PurchaseAttachmentController::class, 'store'])->middleware('permission:purchases.attach');
+        Route::get('{purchase}/attachments/{attachment}', [PurchaseAttachmentController::class, 'download'])
+            ->middleware('permission:purchases.read')->name('purchases.attachments.download');
+        Route::delete('{purchase}/attachments/{attachment}', [PurchaseAttachmentController::class, 'destroy'])->middleware('permission:purchases.attach');
+    });
+
+    Route::prefix('payables')->group(function () {
+        Route::get('/', [PayableController::class, 'index'])->middleware('permission:payables.read');
+        Route::get('aging', [PayableController::class, 'aging'])->middleware('permission:payables.read');
+    });
+
+    Route::prefix('outgoing-payments')->group(function () {
+        Route::get('/', [OutgoingPaymentController::class, 'index'])->middleware('permission:payables.read');
+        Route::post('/', [OutgoingPaymentController::class, 'store'])->middleware(['permission:payables.pay', 'idempotency'])->name('outgoing-payments.store');
+        Route::post('{payment}/allocations', [OutgoingPaymentController::class, 'allocate'])->middleware(['permission:payables.pay', 'idempotency'])->name('outgoing-payments.allocate');
+        Route::post('{payment}/reverse', [OutgoingPaymentController::class, 'reverse'])->middleware(['permission:payables.reverse', 'idempotency'])->name('outgoing-payments.reverse');
+    });
+
+    Route::prefix('expense-categories')->group(function () {
+        Route::get('/', [ExpenseCatalogController::class, 'categories'])->middleware('permission:expenses.read');
+        Route::post('/', [ExpenseCatalogController::class, 'storeCategory'])->middleware('permission:expenses.create');
+        Route::put('{category}', [ExpenseCatalogController::class, 'updateCategory'])->middleware('permission:expenses.update');
+    });
+
+    Route::prefix('cost-centers')->group(function () {
+        Route::get('/', [ExpenseCatalogController::class, 'costCenters'])->middleware('permission:expenses.read');
+        Route::post('/', [ExpenseCatalogController::class, 'storeCostCenter'])->middleware('permission:expenses.create');
+        Route::put('{costCenter}', [ExpenseCatalogController::class, 'updateCostCenter'])->middleware('permission:expenses.update');
+    });
+
+    Route::prefix('expense-recurrences')->group(function () {
+        Route::get('/', [ExpenseRecurrenceController::class, 'index'])->middleware('permission:expenses.read');
+        Route::post('{recurrence}/cancel', [ExpenseRecurrenceController::class, 'cancel'])->middleware('permission:expenses.update');
+    });
+
+    Route::prefix('expenses')->group(function () {
+        Route::get('/', [ExpenseController::class, 'index'])->middleware('permission:expenses.read');
+        Route::get('summary', [ExpenseController::class, 'summary'])->middleware('permission:expenses.read');
+        Route::post('/', [ExpenseController::class, 'store'])
+            ->middleware(['permission:expenses.create', 'idempotency'])
+            ->name('expenses.store');
+        Route::get('{expense}', [ExpenseController::class, 'show'])->middleware('permission:expenses.read');
+        Route::put('{expense}', [ExpenseController::class, 'update'])->middleware('permission:expenses.update');
+        Route::post('{expense}/payments', [ExpenseController::class, 'pay'])
+            ->middleware(['permission:expenses.pay', 'idempotency'])
+            ->name('expenses.pay');
+        Route::post('{expense}/payments/{payment}/reverse', [ExpenseController::class, 'reversePayment'])->middleware('permission:expenses.pay');
+        Route::post('{expense}/cancel', [ExpenseController::class, 'cancel'])->middleware('permission:expenses.cancel');
+        Route::post('{expense}/attachments', [ExpenseAttachmentController::class, 'store'])->middleware('permission:expenses.attach');
+        Route::get('{expense}/attachments/{attachment}', [ExpenseAttachmentController::class, 'download'])
+            ->middleware('permission:expenses.read')
+            ->name('expenses.attachments.download');
+        Route::delete('{expense}/attachments/{attachment}', [ExpenseAttachmentController::class, 'destroy'])->middleware('permission:expenses.attach');
     });
 });
 
-Route::middleware(['jwt', 'admin'])->group(function () {
+Route::middleware(['jwt', 'tenant', 'admin'])->group(function () {
+    Route::prefix('invitations')->group(function () {
+        Route::get('/', [CompanyInvitationController::class, 'index']);
+        Route::post('/', [CompanyInvitationController::class, 'store']);
+        Route::delete('/{invitation}', [CompanyInvitationController::class, 'revoke']);
+    });
+
     Route::prefix('roles')->group(function () {
         Route::get('/', [RoleController::class, 'index']);
         Route::post('/', [RoleController::class, 'create']);
@@ -119,7 +240,6 @@ Route::middleware(['jwt', 'admin'])->group(function () {
 
     Route::prefix('users')->group(function () {
         Route::get('/', [UserController::class, 'index']);
-        Route::post('/', [UserController::class, 'create']);
         Route::get('/{id}', [UserController::class, 'show']);
         Route::put('/{id}', [UserController::class, 'edit']);
         Route::delete('/{id}', [UserController::class, 'softDelete']);

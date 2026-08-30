@@ -2,17 +2,21 @@
 
 namespace App\Actions\Document;
 
+use App\Actions\IssueInvoiceAction;
 use App\Models\Document;
 use Illuminate\Database\Eloquent\Model;
+use RuntimeException;
 
 class IssueDocumentAction
 {
+    public function __construct(private IssueInvoiceAction $issueInvoiceAction) {}
+
     public function execute(Document $document): Model
     {
-        $document->update([
-            'status' => 'issued',
-        ]);
+        if ($document->type !== 'invoice') {
+            throw new RuntimeException('El flujo de emision aun no admite este tipo de documento.');
+        }
 
-        return $document;
+        return $this->issueInvoiceAction->execute($document);
     }
 }

@@ -15,7 +15,9 @@ class StorePartnerRequest extends FormRequest
     {
         return [
             'company_id' => ['required', 'uuid', 'exists:companies,id'],
-            'type' => ['required', 'in:customer,supplier'],
+            'type' => ['sometimes', 'in:customer,supplier'],
+            'roles' => ['required', 'array', 'min:1', 'max:2'],
+            'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
             'name' => ['required', 'string', 'max:255'],
             'identification_type' => ['nullable', 'in:ci,ruc,passport,cedula,pasaporte'],
             'identification' => ['nullable', 'string', 'max:20'],
@@ -39,6 +41,8 @@ class StorePartnerRequest extends FormRequest
 
         $this->merge([
             'identification_type' => $identificationType,
+            'company_id' => $this->user()?->company_id,
+            'roles' => $this->input('roles', $this->filled('type') ? [$this->input('type')] : ['customer']),
         ]);
     }
 }

@@ -42,7 +42,7 @@ class PermissionController extends Controller
 
     public function softDelete(mixed $id)
     {
-        $permission = Permission::active()->where('id',$id)->firstOrFail();
+        $permission = Permission::active()->where('id', $id)->firstOrFail();
         $permission->updateOrFail(['active' => false]);
 
         return ApiResponse::success('Permiso eliminado con exito');

@@ -21,4 +21,11 @@ class StoreSequenceRequest extends FormRequest
             'current_number' => ['nullable', 'integer', 'min:0'],
         ];
     }
+
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'company_id' => $this->user()?->company_id,
+        ]);
+    }
 }

@@ -15,14 +15,14 @@ class StoreCategoryRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         $this->merge([
-            'company_id' => $this->input('company_id') ?? $this->user()?->company_id,
+            'company_id' => $this->user()?->company_id,
         ]);
     }
 
     public function rules(): array
     {
         return [
-            'company_id' => ['required', 'uuid', 'exists:companies,id'],
+            'company_id' => ['required', 'uuid', Rule::in([(string) $this->user()?->company_id])],
             'name' => [
                 'required',
                 'string',

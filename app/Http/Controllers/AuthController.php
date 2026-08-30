@@ -2,9 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Auth\RegisterRequest;
 use App\Models\Company;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Auth\CompanyInvitationService;
+use App\Services\Auth\InvitationException;
+use App\Services\Auth\RefreshTokenException;
+use App\Services\Auth\RefreshTokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -15,44 +20,41 @@ use Tymon\JWTAuth\Facades\JWTAuth;
 
 class AuthController extends Controller
 {
-    public function register(Request $request): JsonResponse
+    public function __construct(
+        private readonly RefreshTokenService $refreshTokens,
+        private readonly CompanyInvitationService $invitations,
+    ) {}
+
+    public function register(RegisterRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:6'],
-            'company_id' => ['nullable', 'uuid', 'exists:companies,id'],
-            'role_id' => ['nullable', 'uuid', 'exists:roles,id'],
-        ]);
+        $data = $request->validated();
 
-        $companyId = $data['company_id'] ?? Company::query()->value('id');
+        $user = DB::transaction(function () use ($data) {
+            $company = Company::query()->create([
+                'id' => (string) Str::uuid(),
+                'name' => $data['company_name'],
+                'ruc' => $data['company_ruc'],
+                'email' => $data['email'],
+                'environment' => (string) config('services.sri.environment', 'test'),
+                'active' => true,
+            ]);
 
-        if (!$companyId) {
-            return response()->json([
-                'message' => 'No existe una compania disponible para asociar al usuario.',
-            ], 422);
-        }
-
-        $user = DB::transaction(function () use ($data, $companyId) {
             $user = User::query()->create([
                 'id' => (string) Str::uuid(),
                 'name' => $data['name'],
                 'email' => $data['email'],
                 'password' => Hash::make($data['password']),
-                'company_id' => $companyId,
+                'company_id' => $company->id,
                 'active' => true,
             ]);
 
-            $roleId = $data['role_id'] ?? $this->resolveDefaultRoleId();
-            if ($roleId) {
-                $user->roles()->syncWithoutDetaching([$roleId]);
-            }
+            $user->roles()->syncWithoutDetaching([$this->resolveAdminRoleId()]);
 
             return $user->fresh(['roles.permissions']);
         });
 
         $token = JWTAuth::fromUser($user);
-        $refreshToken = $this->generateRefreshToken($user, $request);
+        $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
 
         return response()->json([
             'token' => $token,
@@ -70,21 +72,19 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
+        $user = User::withoutGlobalScopes()->where('email', Str::lower($credentials['email']))->first();
+        if (! $user || ! $user->active || ! Hash::check($credentials['password'], $user->password)) {
+            return response()->json(['message' => 'Credenciales invalidas'], 401);
+        }
+
         try {
-            if (!$token = JWTAuth::attempt($credentials)) {
-                return response()->json(['message' => 'Credenciales invalidas'], 401);
-            }
+            $token = JWTAuth::fromUser($user);
         } catch (JWTException) {
             return response()->json(['message' => 'No se pudo crear el token'], 500);
         }
 
-        $user = JWTAuth::user();
-        if (!$user || !$user->active) {
-            return response()->json(['message' => 'Usuario inactivo o no encontrado'], 403);
-        }
-
         $user->loadMissing('roles.permissions');
-        $refreshToken = $this->generateRefreshToken($user, $request);
+        $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
 
         return response()->json([
             'token' => $token,
@@ -100,7 +100,7 @@ class AuthController extends Controller
         /** @var User|null $user */
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json(['message' => 'No autenticado'], 401);
         }
 
@@ -113,7 +113,7 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $userId = null;
+        $userId = $request->user()?->id;
 
         try {
             $token = JWTAuth::parseToken()->getToken();
@@ -131,33 +131,9 @@ class AuthController extends Controller
 
         $refreshToken = $request->input('refresh_token');
         if (is_string($refreshToken) && $refreshToken !== '') {
-            $hash = hash('sha256', $refreshToken);
-
-            $refreshRecord = DB::table('refresh_tokens')
-                ->where('token', $hash)
-                ->where('revoked', false)
-                ->first();
-
-            if ($refreshRecord) {
-                $userId = $userId ?? $refreshRecord->user_id;
-
-                DB::table('refresh_tokens')
-                    ->where('id', $refreshRecord->id)
-                    ->update([
-                        'revoked' => true,
-                        'updated_at' => now(),
-                    ]);
-            }
-        }
-
-        if ($userId) {
-            DB::table('refresh_tokens')
-                ->where('user_id', $userId)
-                ->where('revoked', false)
-                ->update([
-                    'revoked' => true,
-                    'updated_at' => now(),
-                ]);
+            $this->refreshTokens->revokeFamilyByToken($refreshToken);
+        } elseif (is_string($userId) && $userId !== '') {
+            $this->refreshTokens->revokeAllForUser($userId);
         }
 
         return response()->json(['message' => 'Sesion cerrada satisfactoriamente']);
@@ -169,34 +145,14 @@ class AuthController extends Controller
             'refresh_token' => ['required', 'string'],
         ]);
 
-        $hash = hash('sha256', $request->input('refresh_token'));
-
-        $record = DB::table('refresh_tokens')
-            ->where('token', $hash)
-            ->where('revoked', false)
-            ->first();
-
-        if (!$record) {
-            return response()->json(['message' => 'Refresh token invalido'], 401);
+        try {
+            $rotated = $this->refreshTokens->rotate((string) $request->input('refresh_token'), $request);
+        } catch (RefreshTokenException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 401);
         }
 
-        if (now()->gt($record->expires_at)) {
-            return response()->json(['message' => 'Refresh token expirado'], 401);
-        }
-
-        $user = User::query()->find($record->user_id);
-        if (!$user || !$user->active) {
-            return response()->json(['message' => 'Usuario no encontrado o inactivo'], 404);
-        }
-
-        DB::table('refresh_tokens')
-            ->where('id', $record->id)
-            ->update([
-                'revoked' => true,
-                'updated_at' => now(),
-            ]);
-
-        $newRefresh = $this->generateRefreshToken($user, $request);
+        $user = $rotated['user'];
+        $newRefresh = $rotated['plain'];
         $newAccess = JWTAuth::fromUser($user);
         $user->loadMissing('roles.permissions');
 
@@ -208,48 +164,71 @@ class AuthController extends Controller
         ]);
     }
 
-    private function generateRefreshToken(User $user, Request $request): string
+    public function invitation(string $token): JsonResponse
     {
-        $plain = Str::random(64);
-
-        DB::table('refresh_tokens')->insert([
-            'id' => (string) Str::uuid(),
-            'user_id' => $user->id,
-            'token' => hash('sha256', $plain),
-            'expires_at' => now()->addDays(7),
-            'ip_address' => $request->ip(),
-            'user_agent' => $request->userAgent(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        return $plain;
-    }
-
-    private function resolveDefaultRoleId(): ?string
-    {
-        $adminRole = Role::query()
-            ->whereRaw('LOWER(name) = ?', ['admin'])
-            ->first();
-
-        if ($adminRole) {
-            return $adminRole->id;
+        try {
+            $invitation = $this->invitations->resolve($token);
+        } catch (InvitationException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 410);
         }
 
-        return Role::query()->value('id');
+        return response()->json(['data' => [
+            'email' => $invitation->email,
+            'company' => $invitation->company,
+            'role' => $invitation->role,
+            'expires_at' => $invitation->expires_at?->toIso8601String(),
+        ]]);
+    }
+
+    public function acceptInvitation(Request $request): JsonResponse
+    {
+        $payload = $request->validate([
+            'token' => ['required', 'string', 'size:64'],
+            'name' => ['required', 'string', 'max:255'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        try {
+            $user = $this->invitations->accept($payload['token'], $payload['name'], $payload['password']);
+        } catch (InvitationException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
+
+        return response()->json([
+            'token' => JWTAuth::fromUser($user),
+            'refresh_token' => $refreshToken,
+            'expires_in' => JWTAuth::factory()->getTTL() * 60,
+            'user' => $this->serializeAuthUser($user),
+            'message' => 'Invitacion aceptada correctamente.',
+        ], 201);
+    }
+
+    private function resolveAdminRoleId(): string
+    {
+        return Role::query()->firstOrCreate(
+            ['company_id' => null, 'name' => 'Admin'],
+            [
+                'id' => (string) Str::uuid(),
+                'description' => 'Administrador de empresa',
+                'active' => true,
+                'is_system' => true,
+            ]
+        )->id;
     }
 
     private function serializeAuthUser(User $user): array
     {
         $roles = $user->roles
-            ->map(fn($role) => [
+            ->map(fn ($role) => [
                 'id' => $role->id,
                 'name' => $role->name,
             ])
             ->values();
 
         $permissions = $user->roles
-            ->flatMap(fn($role) => $role->permissions->pluck('name'))
+            ->flatMap(fn ($role) => $role->permissions->pluck('name'))
             ->filter()
             ->unique()
             ->values();
@@ -266,7 +245,7 @@ class AuthController extends Controller
             'role_names' => $roleNames,
             'permissions' => $permissions,
             'is_admin' => $roleNames
-                ->contains(fn($name) => is_string($name) && strtolower($name) === 'admin'),
+                ->contains(fn ($name) => is_string($name) && strtolower($name) === 'admin'),
         ];
     }
 }

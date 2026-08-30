@@ -16,14 +16,7 @@ class CompanyFactory extends Factory
     public function definition(): array
     {
         return [
-            'id' => (string) Str::uuid(),
-            'name' => fake()->company(),
-            'trade_name' => fake()->companySuffix(),
-            'ruc' => fake()->numerify('#############'),
-            'email' => fake()->companyEmail(),
-            'phone' => fake()->phoneNumber(),
-            'address' => fake()->address(),
-            'environment' => 'test',
+            //
         ];
     }
 }

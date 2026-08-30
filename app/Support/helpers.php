@@ -2,7 +2,7 @@
 
 namespace App\support;
 
-if (!function_exists('companyId')) {
+if (! function_exists('companyId')) {
 
     function companyId(): ?string
     {

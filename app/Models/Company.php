@@ -3,15 +3,16 @@
 namespace App\Models;
 
 use App\Models\Concerns\Auditable;
+use Database\Factories\CompaniesFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Company extends Model
 {
-    /** @use HasFactory<\Database\Factories\CompaniesFactory> */
-    use HasFactory, Auditable, HasUuids;
+    /** @use HasFactory<CompaniesFactory> */
+    use Auditable, HasFactory, HasUuids;
 
     public $incrementing = false;
 

@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Settings;
 use App\Http\Requests\StoreSettingsRequest;
 use App\Http\Requests\UpdateSettingsRequest;
+use App\Models\Settings;
 
 class SettingsController extends Controller
 {

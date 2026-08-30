@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\User;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreUserRequest extends FormRequest
 {
@@ -21,13 +23,16 @@ class StoreUserRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'company_id' => ['required', 'uuid', 'exists:companies,id'],
+            'company_id' => ['required', 'uuid', Rule::in([(string) $this->user()?->company_id])],
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:6'],
             'active' => ['nullable', 'boolean'],
             'roles' => ['nullable', 'array'],
-            'roles.*' => ['uuid', 'exists:roles,id'],
+            'roles.*' => ['uuid', Rule::exists('roles', 'id')->where(fn (Builder $query) => $query
+                ->where(fn (Builder $scope) => $scope
+                    ->where('company_id', $this->user()?->company_id)
+                    ->orWhere(fn (Builder $system) => $system->whereNull('company_id')->where('is_system', true))))],
         ];
     }
 }

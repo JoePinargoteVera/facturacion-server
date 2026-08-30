@@ -2,19 +2,18 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Inventory;
-use App\Models\InventoryMovement;
-use App\Models\Product;
-use App\Support\ApiResponse;
-use App\support\SerializedData;
 use App\Actions\Product\CreateProductAction;
 use App\Actions\Product\UpdateProductAction;
 use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
+use App\Models\Product;
+use App\Services\InventoryCostingService;
+use App\Support\ApiResponse;
+use App\support\SerializedData;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class ProductController extends Controller
 {
@@ -53,14 +52,15 @@ class ProductController extends Controller
         return ApiResponse::success('Inventario obtenido con exito', SerializedData::serializeInventoryData($product));
     }
 
-    public function storeInventoryMovement(mixed $id, Request $request)
+    public function storeInventoryMovement(mixed $id, Request $request, InventoryCostingService $costingService)
     {
         $product = Product::active()->where('id', $id)->firstOrFail();
 
         $data = $request->validate([
             'type' => ['required', Rule::in(['in', 'out', 'adjustment'])],
             'quantity' => ['required', 'numeric', 'min:0'],
-            'warehouse_id' => ['nullable', 'uuid', 'exists:warehouses,id'],
+            'unit_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,6'],
+            'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
             'batch' => ['nullable', 'string', 'max:100'],
             'reason' => ['nullable', 'string', 'max:255'],
             'movement_date' => ['nullable', 'date'],
@@ -74,68 +74,40 @@ class ProductController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($product, $data) {
-            $warehouseId = $data['warehouse_id'] ?? null;
+        $quantity = (int) round((float) $data['quantity']);
+        $warehouseId = $data['warehouse_id'] ?? null;
+        $context = [
+            'batch' => $data['batch'] ?? null,
+            'reason' => $data['reason'] ?? null,
+            'movement_date' => $data['movement_date'] ?? now(),
+            ...array_intersect_key($data, array_flip(['min_stock', 'reserved_stock'])),
+        ];
 
-            /** @var Inventory $inventory */
-            $inventory = Inventory::query()
-                ->where('product_id', $product->id)
-                ->where('warehouse_id', $warehouseId)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $inventory) {
-                $inventory = Inventory::query()->create([
-                    'product_id' => $product->id,
-                    'warehouse_id' => $warehouseId,
-                    'stock' => 0,
-                    'reserved_stock' => 0,
-                    'min_stock' => null,
-                ]);
-            }
-
-            $quantity = (int) round((float) $data['quantity']);
-            $nextStock = match ($data['type']) {
-                'in' => $inventory->stock + $quantity,
-                'out' => $inventory->stock - $quantity,
-                'adjustment' => $quantity,
+        try {
+            match ($data['type']) {
+                'in' => $costingService->receive(
+                    $product,
+                    $quantity,
+                    $data['unit_cost'] ?? $product->latestCost?->cost ?? 0,
+                    $warehouseId,
+                    [
+                        ...$context,
+                        'cost_source' => isset($data['unit_cost']) ? 'purchase_receipt' : 'legacy_product_cost',
+                        'cost_is_estimated' => ! isset($data['unit_cost']),
+                    ],
+                ),
+                'out' => $costingService->issue($product, $quantity, $warehouseId, $context),
+                'adjustment' => $costingService->adjust(
+                    $product,
+                    $quantity,
+                    $data['unit_cost'] ?? null,
+                    $warehouseId,
+                    $context,
+                ),
             };
-
-            $reservedStock = array_key_exists('reserved_stock', $data)
-                ? (int) $data['reserved_stock']
-                : $inventory->reserved_stock;
-
-            if ($nextStock < 0) {
-                throw ValidationException::withMessages([
-                    'quantity' => 'No puedes retirar mas stock del disponible.',
-                ]);
-            }
-
-            if ($reservedStock > $nextStock) {
-                throw ValidationException::withMessages([
-                    'reserved_stock' => 'El stock reservado no puede superar el stock total.',
-                ]);
-            }
-
-            $inventory->fill([
-                'stock' => $nextStock,
-                'reserved_stock' => $reservedStock,
-                'min_stock' => array_key_exists('min_stock', $data)
-                    ? $data['min_stock']
-                    : $inventory->min_stock,
-            ]);
-            $inventory->save();
-
-            InventoryMovement::query()->create([
-                'product_id' => $product->id,
-                'warehouse_id' => $warehouseId,
-                'type' => $data['type'],
-                'quantity' => $quantity,
-                'batch' => $data['batch'] ?? null,
-                'reason' => $data['reason'] ?? null,
-                'movement_date' => $data['movement_date'] ?? now(),
-            ]);
-        });
+        } catch (RuntimeException $exception) {
+            throw ValidationException::withMessages(['quantity' => $exception->getMessage()]);
+        }
 
         return ApiResponse::success('Inventario actualizado con exito', SerializedData::serializeInventoryData($product));
     }
@@ -155,5 +127,4 @@ class ProductController extends Controller
 
         return ApiResponse::success('Producto eliminado con exito');
     }
-
 }

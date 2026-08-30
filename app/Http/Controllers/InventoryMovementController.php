@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\InventoryMovement;
 use App\Http\Requests\StoreInventoryMovementsRequest;
 use App\Http\Requests\UpdateInventoryMovementsRequest;
+use App\Models\InventoryMovement;
 
 class InventoryMovementController extends Controller
 {

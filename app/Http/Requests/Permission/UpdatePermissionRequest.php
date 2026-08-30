@@ -25,7 +25,7 @@ class UpdatePermissionRequest extends FormRequest
         $permissionId = (string) $this->route('id');
 
         return [
-            'name' => ['sometimes', 'required', 'string', 'max:255', 'unique:permissions,name,' . $permissionId],
+            'name' => ['sometimes', 'required', 'string', 'max:255', 'unique:permissions,name,'.$permissionId],
             'description' => ['sometimes', 'nullable', 'string'],
             'active' => ['sometimes', 'boolean'],
         ];

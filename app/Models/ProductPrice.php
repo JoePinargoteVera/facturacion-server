@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\Auditable;
+use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\HasActive;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -10,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ProductPrice extends Model
 {
-    use HasActive, HasUuids, Auditable;
+    use Auditable, BelongsToCompany, HasActive, HasUuids;
 
     public $incrementing = false;
 
@@ -18,6 +19,7 @@ class ProductPrice extends Model
 
     protected $fillable = [
         'id',
+        'company_id',
         'product_id',
         'type',
         'price',
@@ -37,5 +39,10 @@ class ProductPrice extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class);
+    }
+
+    public function tenantCompanyIdForCreation(): ?string
+    {
+        return Product::withoutGlobalScopes()->whereKey($this->product_id)->value('company_id');
     }
 }

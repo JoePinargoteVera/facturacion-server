@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\RolePermissions;
 use App\Http\Requests\StoreRolePermissionsRequest;
 use App\Http\Requests\UpdateRolePermissionsRequest;
+use App\Models\RolePermissions;
 
 class RolePermissionsController extends Controller
 {

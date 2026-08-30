@@ -22,7 +22,7 @@ class CheckPermission
             return $next($request);
         }
 
-        if (!$user || !collect($permissions)->contains(fn (string $item) => $user->hasPermission($item))) {
+        if (! $user || ! collect($permissions)->contains(fn (string $item) => $user->hasPermission($item))) {
             return response()->json([
                 'message' => 'No tienes permisos para realizar esta accion',
             ], Response::HTTP_FORBIDDEN);

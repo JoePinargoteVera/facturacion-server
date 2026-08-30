@@ -11,8 +11,7 @@ class UpdateUserAction
     public function execute(User $user, array $data): Model
     {
         return DB::transaction(function () use ($user, $data) {
-            $updatePayload =  [
-                'company_id' => $data['company_id'] ?? $user->company_id,
+            $updatePayload = [
                 'name' => $data['name'] ?? $user->name,
                 'email' => $data['email'] ?? $user->email,
                 'active' => $data['active'] ?? $user->active,

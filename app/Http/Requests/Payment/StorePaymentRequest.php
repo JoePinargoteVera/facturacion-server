@@ -1,29 +1,39 @@
 <?php
 
-namespace App\Http\Requests;
+declare(strict_types=1);
 
-use Illuminate\Contracts\Validation\ValidationRule;
+namespace App\Http\Requests\Payment;
+
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
-class StorePaymentsRequest extends FormRequest
+final class StorePaymentRequest extends FormRequest
 {
-    /**
-     * Determine if the user is authorized to make this request.
-     */
     public function authorize(): bool
     {
-        return false;
+        return true;
     }
 
-    /**
-     * Get the validation rules that apply to the request.
-     *
-     * @return array<string, ValidationRule|array<mixed>|string>
-     */
     public function rules(): array
     {
+        $companyId = (string) $this->user()?->company_id;
+
         return [
-            //
+            'partner_id' => ['required', 'uuid', Rule::exists('partners', 'id')->where('company_id', $companyId)],
+            'currency' => ['sometimes', 'string', Rule::in(['USD'])],
+            'payment_date' => ['required', 'date'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'allow_unapplied' => ['sometimes', 'boolean'],
+            'payments' => ['required', 'array', 'min:1', 'max:10'],
+            'payments.*.method' => ['required', Rule::in(['cash', 'transfer', 'card', 'check', 'other'])],
+            'payments.*.amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:999999999999.99'],
+            'payments.*.reference' => ['nullable', 'string', 'max:255'],
+            'allocations' => ['sometimes', 'array', 'max:100'],
+            'allocations.*.receivable_id' => [
+                'required', 'uuid', 'distinct',
+                Rule::exists('receivables', 'id')->where('company_id', $companyId),
+            ],
+            'allocations.*.amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:999999999999.99'],
         ];
     }
 }

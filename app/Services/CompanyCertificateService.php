@@ -13,11 +13,6 @@ class CompanyCertificateService
 {
     public function resolveSignerMaterialForCompany(string $companyId): SignerMaterialPayload
     {
-        $configuredMaterial = $this->resolveConfiguredSignerMaterial();
-        if ($configuredMaterial !== null) {
-            return $configuredMaterial;
-        }
-
         $query = DigitalCertificate::query()
             ->where('company_id', $companyId);
 
@@ -33,6 +28,11 @@ class CompanyCertificateService
             ->first();
 
         if (! $certificate) {
+            $configuredMaterial = $this->resolveConfiguredSignerMaterial();
+            if ($configuredMaterial !== null) {
+                return $configuredMaterial;
+            }
+
             throw new RuntimeException("No hay un certificado digital activo para la compania {$companyId}.");
         }
 

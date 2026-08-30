@@ -30,29 +30,30 @@ use Throwable;
 class BillingSetupController extends Controller
 {
     public function storeCompany(StoreCompanyRequest $request, CreateCompanyAction $action)
-{
-    try {
-        $data = $request->validated();
+    {
+        try {
+            $data = $request->validated();
 
-        $company = $action->execute($data);
+            $company = $action->execute($data);
 
-        return response()->json([
-            'message' => 'Compañía creada.',
-            'data' => $this->serializeCompany($company),
-        ], 201);
+            return response()->json([
+                'message' => 'Compañía creada.',
+                'data' => $this->serializeCompany($company),
+            ], 201);
 
-    } catch (\Throwable $th) {
-        return response()->json([
-            'message' => 'No se pudo crear la compañía.',
-            'error' => $th->getMessage(),
-            'response' => Response::HTTP_INTERNAL_SERVER_ERROR,
-        ],500);
+        } catch (Throwable $th) {
+            return response()->json([
+                'message' => 'No se pudo crear la compañía.',
+                'error' => $th->getMessage(),
+                'response' => Response::HTTP_INTERNAL_SERVER_ERROR,
+            ], 500);
+        }
     }
-}
 
-    public function listCompanies(): JsonResponse
+    public function listCompanies(Request $request): JsonResponse
     {
         $items = Company::query()
+            ->whereKey($request->user()->company_id)
             ->orderBy('name')
             ->get()
             ->map(fn (Company $company) => $this->serializeCompany($company));
@@ -72,12 +73,17 @@ class BillingSetupController extends Controller
 
     public function listPartners(Request $request): JsonResponse
     {
-        $query = Partner::query()->orderBy('name');
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        }
+        $query = Partner::query()
+            ->where('company_id', $request->user()->company_id)
+            ->with('roles')
+            ->when($request->filled('role'), fn ($query) => $query->whereHas(
+                'roles',
+                fn ($roles) => $roles->where('role', $request->query('role'))->where('active', true),
+            ))
+            ->orderBy('name');
 
         $items = $query->get()->map(fn (Partner $partner) => $this->serializePartner($partner));
+
         return response()->json(['data' => $items]);
     }
 
@@ -93,12 +99,12 @@ class BillingSetupController extends Controller
 
     public function listTaxes(Request $request): JsonResponse
     {
-        $query = Tax::query()->orderBy('name');
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        }
+        $query = Tax::query()
+            ->where('company_id', $request->user()->company_id)
+            ->orderBy('name');
 
         $items = $query->get()->map(fn (Tax $tax) => $this->serializeTax($tax));
+
         return response()->json(['data' => $items]);
     }
 
@@ -116,12 +122,11 @@ class BillingSetupController extends Controller
     {
         $query = Product::query()
             ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'latestPrice', 'latestCost'])
+            ->where('company_id', $request->user()->company_id)
             ->orderBy('name');
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        }
 
         $items = $query->get()->map(fn (Product $product) => $this->serializeProduct($product));
+
         return response()->json(['data' => $items]);
     }
 
@@ -137,12 +142,12 @@ class BillingSetupController extends Controller
 
     public function listSequences(Request $request): JsonResponse
     {
-        $query = Sequence::query()->orderBy('document_type');
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        }
+        $query = Sequence::query()
+            ->where('company_id', $request->user()->company_id)
+            ->orderBy('document_type');
 
         $items = $query->get()->map(fn (Sequence $sequence) => $this->serializeSequence($sequence));
+
         return response()->json(['data' => $items]);
     }
 
@@ -171,12 +176,12 @@ class BillingSetupController extends Controller
 
     public function listCertificates(Request $request): JsonResponse
     {
-        $query = DigitalCertificate::query()->orderByDesc('created_at');
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->query('company_id'));
-        }
+        $query = DigitalCertificate::query()
+            ->where('company_id', $request->user()->company_id)
+            ->orderByDesc('created_at');
 
         $items = $query->get()->map(fn (DigitalCertificate $certificate) => $this->serializeCertificate($certificate));
+
         return response()->json(['data' => $items]);
     }
 
@@ -198,10 +203,13 @@ class BillingSetupController extends Controller
 
     private function serializePartner(Partner $partner): array
     {
+        $partner->loadMissing('roles');
+
         return [
             'id' => $partner->id,
             'company_id' => $partner->company_id,
             'type' => $partner->type,
+            'roles' => $partner->roles->where('active', true)->pluck('role')->values()->all(),
             'name' => $partner->name,
             'identification_type' => $partner->identification_type,
             'identification' => $partner->identification,

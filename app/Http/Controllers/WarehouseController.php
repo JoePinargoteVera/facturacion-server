@@ -2,65 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Warehouses;
-use App\Http\Requests\StoreWarehousesRequest;
-use App\Http\Requests\UpdateWarehousesRequest;
+use App\Models\Warehouse;
+use Illuminate\Http\JsonResponse;
 
-class WarehousesController extends Controller
+final class WarehouseController extends Controller
 {
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(): JsonResponse
     {
-        //
-    }
-
-    /**
-     * Show the form for creating a new resource.
-     */
-    public function create()
-    {
-        //
-    }
-
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(StoreWarehousesRequest $request)
-    {
-        //
-    }
-
-    /**
-     * Display the specified resource.
-     */
-    public function show(Warehouses $warehouses)
-    {
-        //
-    }
-
-    /**
-     * Show the form for editing the specified resource.
-     */
-    public function edit(Warehouses $warehouses)
-    {
-        //
-    }
-
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(UpdateWarehousesRequest $request, Warehouses $warehouses)
-    {
-        //
-    }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy(Warehouses $warehouses)
-    {
-        //
+        return response()->json(['data' => Warehouse::query()->where('active', true)->orderBy('name')->get(['id', 'name', 'active'])]);
     }
 }

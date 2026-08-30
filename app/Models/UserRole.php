@@ -2,12 +2,13 @@
 
 namespace App\Models;
 
+use Database\Factories\UserRolesFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class UserRole extends Model
 {
-    /** @use HasFactory<\Database\Factories\UserRolesFactory> */
+    /** @use HasFactory<UserRolesFactory> */
     use HasFactory;
 
     protected $fillable = [

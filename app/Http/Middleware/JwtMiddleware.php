@@ -20,12 +20,12 @@ class JwtMiddleware
         try {
             $user = JWTAuth::parseToken()->authenticate();
 
-            if (!$user) {
+            if (! $user) {
                 return response()->json(['error' => 'Unauthorized'], 401);
             }
 
             app(AuthManager::class)->guard('api')->setUser($user);
-            $request->setUserResolver(static fn() => $user);
+            $request->setUserResolver(static fn () => $user);
         } catch (\Throwable $th) {
             return response()->json(['error' => 'Unauthorized'], 401);
         }

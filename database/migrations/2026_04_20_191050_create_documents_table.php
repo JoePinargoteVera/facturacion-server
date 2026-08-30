@@ -34,7 +34,6 @@ return new class extends Migration
             $table->json('sri_response')->nullable();
             $table->timestamp('sri_authorization_date')->nullable();
 
-
             $table->timestamps();
 
             $table->unique(['company_id', 'type', 'number']);

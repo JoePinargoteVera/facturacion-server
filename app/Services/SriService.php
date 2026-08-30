@@ -2,10 +2,16 @@
 
 namespace App\Services;
 
+use App\Domain\Billing\DocumentStateMachine;
+use App\Domain\Billing\DocumentStatus;
+use App\Domain\Billing\SriPipelineState;
 use App\Models\Document;
 use App\Models\Partner;
 use App\Models\Sequence;
 use App\Models\SriLog;
+use App\Models\SriProcess;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -17,41 +23,82 @@ class SriService
     public function __construct(
         private XmlSigner $xmlSigner,
         private CompanyCertificateService $companyCertificateService,
-        private InvoiceService $invoiceService
-    ) {
-    }
+        private InvoiceService $invoiceService,
+        private DocumentStateMachine $stateMachine,
+        private InvoiceSnapshotService $snapshotService,
+    ) {}
 
-    public function process(Document $doc): Document
+    public function process(Document $doc, ?SriProcess $process = null): Document
     {
         $doc = $doc->fresh(['company', 'partner', 'items.tax', 'items.product']) ?? $doc->load(['company', 'partner', 'items.tax', 'items.product']);
+        $process ??= SriProcess::query()->firstOrCreate(
+            ['document_id' => $doc->id],
+            [
+                'company_id' => $doc->company_id,
+                'state' => SriPipelineState::Processing,
+                'stage' => 'starting',
+                'attempts' => 1,
+                'started_at' => now(),
+            ],
+        );
+
+        if ($doc->status === DocumentStatus::Authorized->value || $doc->sri_status === 'authorized') {
+            $this->updateProcess($process, SriPipelineState::Authorized, 'completed', true);
+
+            return $doc;
+        }
 
         try {
-            $xml = $this->generateXml($doc);
-            $this->logStep($doc, 'xml_generated', $xml, null, 'OK');
+            if ($process->reception_accepted_at === null) {
+                $this->updateProcess($process, SriPipelineState::Processing, 'generating_xml');
+                $xml = $this->generateXml($doc);
+                $this->logStep($doc, 'xml_generated', ['access_key' => $doc->access_key], null, 'OK');
 
-            // dd($doc, $xml);
-            $signedXml = $this->signXml($doc, $xml);
-            $this->logStep($doc, 'xml_signed', null, $signedXml, 'OK');
+                $this->updateProcess($process, SriPipelineState::Processing, 'signing_xml');
+                $signedXml = $this->signXml($doc, $xml);
+                $this->logStep($doc, 'xml_signed', ['access_key' => $doc->access_key], null, 'OK');
 
-            // file_put_contents(storage_path('app/signed4.xml'), $signedXml);
-            $receptionRaw = $this->send($signedXml);
-            $reception = $this->parseReceptionResponse($receptionRaw);
-            $this->logStep($doc, 'sri_reception', ['signed_xml_sent' => true], $reception['raw'], $reception['estado']);
+                $this->updateProcess($process, SriPipelineState::Processing, 'sending_reception');
+                $receptionRaw = $this->send($signedXml);
+                $reception = $this->parseReceptionResponse($receptionRaw);
+                $this->logStep($doc, 'sri_reception', ['access_key' => $doc->access_key], $reception['raw'], $reception['estado']);
 
-            if ($reception['estado'] !== 'RECIBIDA') {
-                $doc->forceFill([
-                    'sri_status' => 'rejected',
-                    'status' => 'rejected',
-                    'sri_response' => $reception['raw'],
+                if ($reception['estado'] !== 'RECIBIDA') {
+                    $doc->forceFill([
+                        'sri_status' => 'rejected',
+                        'sri_response' => $reception['raw'],
+                    ]);
+                    $this->stateMachine->transition($doc, DocumentStatus::Rejected, 'Comprobante rechazado en recepcion SRI.');
+                    $this->updateProcess($process, SriPipelineState::Rejected, 'reception_rejected', true);
+
+                    return $doc->refresh();
+                }
+
+                $process->forceFill([
+                    'state' => SriPipelineState::Received,
+                    'stage' => 'reception_accepted',
+                    'reception_accepted_at' => now(),
+                    'last_error' => null,
                 ])->save();
-
-                return $doc->refresh();
             }
 
-            $authorization = $this->authorizeUntilResolved((string) $doc->access_key);
+            $this->updateProcess($process, SriPipelineState::Processing, 'authorizing');
+            $authorization = $this->parseAuthorizationResponse($this->authorize((string) $doc->access_key));
             $this->logStep($doc, 'sri_authorization', ['access_key' => (string) $doc->access_key], $authorization['raw'], $authorization['estado']);
 
             $this->handleAuthorizationResult($doc, $authorization);
+
+            if ($authorization['estado'] === 'AUTORIZADO') {
+                $this->updateProcess($process, SriPipelineState::Authorized, 'completed', true);
+            } elseif ($authorization['estado'] === 'PENDIENTE') {
+                $process->forceFill([
+                    'state' => SriPipelineState::Pending,
+                    'stage' => 'authorization_pending',
+                    'next_attempt_at' => now()->addSeconds(max(1, (int) config('services.sri.authorization_retry_seconds', 15))),
+                ])->save();
+            } else {
+                $this->updateProcess($process, SriPipelineState::Rejected, 'authorization_rejected', true);
+            }
 
             return $doc->refresh();
         } catch (Throwable $e) {
@@ -62,20 +109,43 @@ class SriService
                 ],
             ])->save();
 
+            $process->forceFill([
+                'state' => SriPipelineState::Failed,
+                'stage' => 'failed',
+                'last_error' => mb_substr($e->getMessage(), 0, 4000),
+                'next_attempt_at' => now()->addSeconds(max(1, (int) config('services.sri.retry_seconds', 15))),
+            ])->save();
+
             $this->logStep($doc, 'sri_error', null, ['message' => $e->getMessage()], 'ERROR');
             throw $e;
         }
     }
 
+    private function updateProcess(
+        SriProcess $process,
+        SriPipelineState $state,
+        string $stage,
+        bool $finished = false,
+    ): void {
+        $process->forceFill([
+            'state' => $state,
+            'stage' => $stage,
+            'next_attempt_at' => null,
+            'last_error' => null,
+            'finished_at' => $finished ? now() : null,
+        ])->save();
+    }
+
     public function generateXml(Document $doc): string
     {
         $doc->loadMissing(['company', 'partner', 'items.tax', 'items.product']);
+        $doc = $this->snapshotService->forXml($doc);
 
-        if (!$doc->company) {
+        if (! $doc->company) {
             throw new RuntimeException('La factura no tiene compania asociada para generar XML.');
         }
 
-        if (!$doc->partner) {
+        if (! $doc->partner) {
             throw new RuntimeException('La factura no tiene cliente asociado para generar XML.');
         }
 
@@ -110,6 +180,7 @@ class SriService
     public function signXml(Document $doc, string $xml): string
     {
         $signerMaterial = $this->companyCertificateService->resolveSignerMaterialForCompany((string) $doc->company_id);
+
         return $this->xmlSigner->sign($xml, $signerMaterial);
     }
 
@@ -142,34 +213,6 @@ class SriService
         ]);
     }
 
-    private function authorizeUntilResolved(string $accessKey): array
-    {
-        $attempts = max(1, (int) config('services.sri.authorization_attempts', 5));
-        $waitMs = max(0, (int) config('services.sri.authorization_wait_ms', 1500));
-
-        $last = [
-            'estado' => 'PENDIENTE',
-            'authorization' => null,
-            'raw' => [],
-        ];
-
-        for ($attempt = 1; $attempt <= $attempts; $attempt++) {
-            $raw = $this->authorize($accessKey);
-            $parsed = $this->parseAuthorizationResponse($raw);
-            $last = $parsed;
-
-            if (in_array($parsed['estado'], ['AUTORIZADO', 'NO AUTORIZADO'], true)) {
-                return $parsed;
-            }
-
-            if ($attempt < $attempts && $waitMs > 0) {
-                usleep($waitMs * 1000);
-            }
-        }
-
-        return $last;
-    }
-
     private function handleAuthorizationResult(Document $doc, array $authorization): void
     {
         if ($authorization['estado'] === 'AUTORIZADO') {
@@ -177,10 +220,10 @@ class SriService
 
             $doc->forceFill([
                 'sri_status' => 'authorized',
-                'status' => 'authorized',
                 'sri_response' => $authorization['raw'],
                 'sri_authorization_date' => $authorizationDate ?? now(),
-            ])->save();
+            ]);
+            $this->stateMachine->transition($doc, DocumentStatus::Authorized, 'Comprobante autorizado por el SRI.');
 
             $this->invoiceService->syncAuthorizedInvoiceSequence($doc);
 
@@ -190,7 +233,6 @@ class SriService
         if ($authorization['estado'] === 'PENDIENTE') {
             $doc->forceFill([
                 'sri_status' => 'pending',
-                'status' => 'issued',
                 'sri_response' => $authorization['raw'],
             ])->save();
 
@@ -199,9 +241,9 @@ class SriService
 
         $doc->forceFill([
             'sri_status' => 'rejected',
-            'status' => 'rejected',
             'sri_response' => $authorization['raw'],
-        ])->save();
+        ]);
+        $this->stateMachine->transition($doc, DocumentStatus::Rejected, 'Comprobante no autorizado por el SRI.');
     }
 
     private function parseReceptionResponse(mixed $response): array
@@ -280,14 +322,14 @@ class SriService
 
     private function parseAuthorizationDate(mixed $authorization): ?Carbon
     {
-        if (!is_array($authorization)) {
+        if (! is_array($authorization)) {
             return null;
         }
 
         $rawDate = data_get($authorization, 'fechaAutorizacion')
             ?? data_get($authorization, 'fechaautorizacion');
 
-        if (!is_string($rawDate) || trim($rawDate) === '') {
+        if (! is_string($rawDate) || trim($rawDate) === '') {
             return null;
         }
 
@@ -360,45 +402,50 @@ class SriService
     {
         $details = [];
         $taxTotals = [];
-        $totalDiscount = 0.0;
+        $totalDiscount = BigDecimal::zero()->toScale(2);
 
         foreach ($doc->items as $index => $item) {
-            $rate = $item->tax ? round((float) $item->tax->percentage, 2) : 12.0;
-            $subtotal = round((float) $item->subtotal, 2);
-            $discount = round((float) ($item->discount ?? 0), 2);
-            $taxValue = round($subtotal * ($rate / 100), 2);
+            $rate = BigDecimal::of((string) ($item->tax_rate ?? $item->tax?->percentage ?? 0))
+                ->toScale(2, RoundingMode::HalfUp);
+            $subtotal = BigDecimal::of((string) $item->subtotal)->toScale(2, RoundingMode::HalfUp);
+            $discount = BigDecimal::of((string) ($item->discount ?? 0))->toScale(2, RoundingMode::HalfUp);
+            $taxValue = $item->tax_amount !== null
+                ? BigDecimal::of((string) $item->tax_amount)->toScale(2, RoundingMode::HalfUp)
+                : $subtotal->multipliedBy($rate)->dividedBy('100', 2, RoundingMode::HalfUp);
 
-            $codigoPorcentaje = $this->mapIvaPercentageCode($rate);
-            $taxGroupKey = '2-' . $codigoPorcentaje;
+            $codigoPorcentaje = $this->mapIvaPercentageCode((string) $rate);
+            $taxGroupKey = '2-'.$codigoPorcentaje;
 
-            if (!isset($taxTotals[$taxGroupKey])) {
+            if (! isset($taxTotals[$taxGroupKey])) {
                 $taxTotals[$taxGroupKey] = [
                     'codigo' => '2',
                     'codigoPorcentaje' => $codigoPorcentaje,
-                    'tarifa' => $rate,
-                    'baseImponible' => 0.0,
-                    'valor' => 0.0,
+                    'tarifa' => (string) $rate,
+                    'baseImponible' => BigDecimal::zero()->toScale(2),
+                    'valor' => BigDecimal::zero()->toScale(2),
                 ];
             }
 
-            $taxTotals[$taxGroupKey]['baseImponible'] = round($taxTotals[$taxGroupKey]['baseImponible'] + $subtotal, 2);
-            $taxTotals[$taxGroupKey]['valor'] = round($taxTotals[$taxGroupKey]['valor'] + $taxValue, 2);
+            $taxTotals[$taxGroupKey]['baseImponible'] = $taxTotals[$taxGroupKey]['baseImponible']
+                ->plus($subtotal)->toScale(2, RoundingMode::HalfUp);
+            $taxTotals[$taxGroupKey]['valor'] = $taxTotals[$taxGroupKey]['valor']
+                ->plus($taxValue)->toScale(2, RoundingMode::HalfUp);
 
-            $totalDiscount += $discount;
+            $totalDiscount = $totalDiscount->plus($discount)->toScale(2, RoundingMode::HalfUp);
 
             $details[] = [
-                'codigoPrincipal' => (string) ($item->product?->sku ?: ('ITEM' . str_pad((string) ($index + 1), 3, '0', STR_PAD_LEFT))),
+                'codigoPrincipal' => (string) ($item->product?->sku ?: ('ITEM'.str_pad((string) ($index + 1), 3, '0', STR_PAD_LEFT))),
                 'descripcion' => (string) $item->description,
-                'cantidad' => round((float) $item->quantity, 2),
-                'precioUnitario' => round((float) $item->unit_price, 2),
-                'descuento' => $discount,
-                'precioTotalSinImpuesto' => $subtotal,
+                'cantidad' => (string) $item->quantity,
+                'precioUnitario' => (string) $item->unit_price,
+                'descuento' => (string) $discount,
+                'precioTotalSinImpuesto' => (string) $subtotal,
                 'impuesto' => [
                     'codigo' => '2',
                     'codigoPorcentaje' => $codigoPorcentaje,
-                    'tarifa' => $rate,
-                    'baseImponible' => $subtotal,
-                    'valor' => $taxValue,
+                    'tarifa' => (string) $rate,
+                    'baseImponible' => (string) $subtotal,
+                    'valor' => (string) $taxValue,
                 ],
             ];
         }
@@ -406,17 +453,17 @@ class SriService
         return [
             'details' => $details,
             'taxTotals' => array_values($taxTotals),
-            'totalDiscount' => round($totalDiscount, 2),
+            'totalDiscount' => (string) $totalDiscount,
         ];
     }
 
-    private function mapIvaPercentageCode(float $percentage): string
+    private function mapIvaPercentageCode(string $percentage): string
     {
-        return match ((string) $percentage) {
-            '0', '0.0', '0.00' => '0',
-            '12', '12.0', '12.00' => '2',
-            '14', '14.0', '14.00' => '3',
-            '15', '15.0', '15.00' => '4',
+        return match ((string) BigDecimal::of($percentage)->toScale(2, RoundingMode::HalfUp)) {
+            '0.00' => '0',
+            '12.00' => '2',
+            '14.00' => '3',
+            '15.00' => '4',
             default => '0',
         };
     }
@@ -478,7 +525,7 @@ class SriService
             return [];
         }
 
-        if (!is_array($value)) {
+        if (! is_array($value)) {
             return [$value];
         }
 

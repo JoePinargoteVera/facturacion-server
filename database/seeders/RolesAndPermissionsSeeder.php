@@ -2,9 +2,9 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
-use App\Models\Role;
 use App\Models\Permission;
+use App\Models\Role;
+use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
 
 class RolesAndPermissionsSeeder extends Seeder
@@ -68,6 +68,28 @@ class RolesAndPermissionsSeeder extends Seeder
             'payments.create',
             'payments.read',
             'payments.delete',
+            'payments.reverse',
+            'receivables.read',
+
+            // Purchases and payables
+            'purchases.create',
+            'purchases.read',
+            'purchases.update',
+            'purchases.receive',
+            'purchases.cancel',
+            'purchases.return',
+            'purchases.attach',
+            'payables.read',
+            'payables.pay',
+            'payables.reverse',
+
+            // Expenses
+            'expenses.create',
+            'expenses.read',
+            'expenses.update',
+            'expenses.pay',
+            'expenses.cancel',
+            'expenses.attach',
 
             // Reports
             'reports.view',
@@ -131,8 +153,14 @@ class RolesAndPermissionsSeeder extends Seeder
             Permission::whereIn('name', [
                 'documents.create',
                 'documents.read',
+                'documents.update',
                 'documents.issue',
+                'documents.cancel',
                 'documents.send',
+
+                'payments.create',
+                'payments.read',
+                'receivables.read',
 
                 'partners.read',
                 'partners.create',
@@ -155,6 +183,10 @@ class RolesAndPermissionsSeeder extends Seeder
                 'inventory.adjust',
                 'inventory.move',
 
+                'purchases.read',
+                'purchases.receive',
+                'purchases.return',
+
                 'dashboard.view',
             ])->pluck('id')->toArray()
         );
@@ -164,6 +196,25 @@ class RolesAndPermissionsSeeder extends Seeder
             Permission::whereIn('name', [
                 'documents.read',
                 'payments.read',
+                'payments.create',
+                'payments.reverse',
+                'receivables.read',
+                'expenses.create',
+                'expenses.read',
+                'expenses.update',
+                'expenses.pay',
+                'expenses.cancel',
+                'expenses.attach',
+                'purchases.create',
+                'purchases.read',
+                'purchases.update',
+                'purchases.receive',
+                'purchases.cancel',
+                'purchases.return',
+                'purchases.attach',
+                'payables.read',
+                'payables.pay',
+                'payables.reverse',
 
                 'reports.view',
                 'reports.export',

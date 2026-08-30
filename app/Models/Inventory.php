@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Inventory extends Model
 {
-    use HasUuids;
+    use BelongsToCompany, HasUuids;
 
     public $incrementing = false;
 
@@ -18,17 +19,26 @@ class Inventory extends Model
 
     protected $fillable = [
         'id',
+        'company_id',
         'product_id',
         'warehouse_id',
         'stock',
         'reserved_stock',
         'min_stock',
+        'average_unit_cost',
+        'inventory_value',
+        'cost_is_estimated',
+        'cost_calculated_at',
     ];
 
     protected $casts = [
         'stock' => 'integer',
         'reserved_stock' => 'integer',
         'min_stock' => 'integer',
+        'average_unit_cost' => 'decimal:6',
+        'inventory_value' => 'decimal:2',
+        'cost_is_estimated' => 'boolean',
+        'cost_calculated_at' => 'datetime',
     ];
 
     public function product(): BelongsTo
@@ -39,5 +49,10 @@ class Inventory extends Model
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function tenantCompanyIdForCreation(): ?string
+    {
+        return Product::withoutGlobalScopes()->whereKey($this->product_id)->value('company_id');
     }
 }

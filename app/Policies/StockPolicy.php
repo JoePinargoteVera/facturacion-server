@@ -4,7 +4,6 @@ namespace App\Policies;
 
 use App\Models\Stocks;
 use App\Models\User;
-use Illuminate\Auth\Access\Response;
 
 class StocksPolicy
 {

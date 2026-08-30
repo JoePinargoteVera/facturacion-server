@@ -56,12 +56,12 @@ class RegisterDigitalCertificateAction
     private function parsePkcs12(string $binaryCertificate, string $password): array
     {
         $readResult = openssl_pkcs12_read($binaryCertificate, $certStore, $password);
-        if (!$readResult || !is_array($certStore) || !isset($certStore['cert'])) {
+        if (! $readResult || ! is_array($certStore) || ! isset($certStore['cert'])) {
             throw new RuntimeException('No se pudo leer el certificado PKCS12. Verifica archivo y clave.');
         }
 
         $x509Info = openssl_x509_parse($certStore['cert']);
-        if ($x509Info === false || !is_array($x509Info)) {
+        if ($x509Info === false || ! is_array($x509Info)) {
             throw new RuntimeException('No se pudo parsear el certificado X509.');
         }
 
@@ -70,12 +70,12 @@ class RegisterDigitalCertificateAction
 
     private function resolveExpiryDate(array $data, array $x509Info): Carbon
     {
-        if (!empty($data['expires_at'])) {
+        if (! empty($data['expires_at'])) {
             return Carbon::parse($data['expires_at']);
         }
 
         $validTo = $x509Info['validTo_time_t'] ?? null;
-        if (!is_int($validTo)) {
+        if (! is_int($validTo)) {
             throw new RuntimeException('No fue posible determinar fecha de expiracion del certificado.');
         }
 

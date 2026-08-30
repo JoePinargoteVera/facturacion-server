@@ -15,7 +15,7 @@ use App\Models\Tax;
 
 class SerializedData
 {
-    public static  function serializeCompany(Company $company): array
+    public static function serializeCompany(Company $company): array
     {
         return [
             'id' => $company->id,
@@ -33,10 +33,14 @@ class SerializedData
 
     public static function serializePartner(Partner $partner): array
     {
+        $partner->loadMissing('roles');
+        $roles = $partner->roles->where('active', true)->pluck('role')->values()->all();
+
         return [
             'id' => $partner->id,
             'company_id' => $partner->company_id,
             'type' => $partner->type,
+            'roles' => $roles,
             'name' => $partner->name,
             'identification_type' => $partner->identification_type,
             'identification' => $partner->identification,
@@ -128,7 +132,7 @@ class SerializedData
             'active' => $category->active,
             'products_count' => $category->products_count ?? 0,
             'created_at' => optional($category->created_at)->toDateTimeString(),
-            'updated_at' => optional($category->updated_at)->toDateTimeString()
+            'updated_at' => optional($category->updated_at)->toDateTimeString(),
         ];
     }
 
@@ -149,13 +153,38 @@ class SerializedData
             'access_key' => $document->access_key,
             'status' => $document->status,
             'sri_status' => $document->sri_status,
+            'discount_total' => (float) ($document->discount_total ?? 0),
             'subtotal' => (float) $document->subtotal,
             'tax_total' => (float) $document->tax_total,
             'total' => (float) $document->total,
             'currency' => $document->currency,
             'issue_date' => optional($document->issue_date)->toDateString(),
+            'payment_terms_days' => (int) ($document->payment_terms_days ?? 0),
+            'due_date' => optional($document->due_date)->toDateString(),
+            'payment_schedule' => $document->payment_schedule,
+            'paid_amount' => (float) ($document->paid_amount ?? 0),
+            'balance' => (float) ($document->balance ?? $document->total),
+            'payment_status' => $document->payment_status ?? 'unpaid',
             'sri_authorization_date' => optional($document->sri_authorization_date)->toDateTimeString(),
+            'issued_at' => optional($document->issued_at)->toDateTimeString(),
+            'inventory_applied_at' => optional($document->inventory_applied_at)->toDateTimeString(),
+            'inventory_reversed_at' => optional($document->inventory_reversed_at)->toDateTimeString(),
+            'issued_by' => $document->issued_by,
+            'cancelled_at' => optional($document->cancelled_at)->toDateTimeString(),
+            'cancelled_by' => $document->cancelled_by,
+            'cancellation_reason' => $document->cancellation_reason,
+            'has_issued_snapshot' => is_array($document->issued_snapshot),
             'sri_response' => $document->sri_response,
+            'sri_process' => $document->relationLoaded('sriProcess') && $document->sriProcess ? [
+                'state' => $document->sriProcess->state->value,
+                'stage' => $document->sriProcess->stage,
+                'attempts' => $document->sriProcess->attempts,
+                'reception_accepted_at' => optional($document->sriProcess->reception_accepted_at)->toDateTimeString(),
+                'next_attempt_at' => optional($document->sriProcess->next_attempt_at)->toDateTimeString(),
+                'last_error' => $document->sriProcess->last_error,
+                'started_at' => optional($document->sriProcess->started_at)->toDateTimeString(),
+                'finished_at' => optional($document->sriProcess->finished_at)->toDateTimeString(),
+            ] : null,
             'company' => $document->company ? [
                 'id' => $document->company->id,
                 'name' => $document->company->name,
@@ -170,21 +199,43 @@ class SerializedData
                 'identification_type' => $document->partner->identification_type,
                 'identification' => $document->partner->identification,
             ] : null,
-            'items' => $document->items->map(fn($item) => [
+            'items' => $document->items->map(fn ($item) => [
                 'id' => $item->id,
                 'product_id' => $item->product_id,
                 'description' => $item->description,
                 'quantity' => (float) $item->quantity,
+                'source_unit_price' => (float) ($item->source_unit_price ?? $item->unit_price),
+                'source_discount' => (float) ($item->source_discount ?? $item->discount),
+                'tax_included' => (bool) $item->tax_included,
                 'unit_price' => (float) $item->unit_price,
                 'discount' => (float) $item->discount,
                 'subtotal' => (float) $item->subtotal,
+                'tax_rate' => (float) ($item->tax_rate ?? $item->tax?->percentage ?? 0),
+                'tax_amount' => (float) ($item->tax_amount ?? 0),
+                'total' => (float) ($item->total ?? $item->subtotal),
+                'unit_cost_snapshot' => $item->unit_cost_snapshot !== null ? (float) $item->unit_cost_snapshot : null,
+                'cost_total_snapshot' => $item->cost_total_snapshot !== null ? (float) $item->cost_total_snapshot : null,
+                'cost_snapshot_source' => $item->cost_snapshot_source,
+                'cost_snapshot_estimated' => (bool) $item->cost_snapshot_estimated,
+                'cost_snapshot_at' => optional($item->cost_snapshot_at)->toDateTimeString(),
                 'tax' => $item->tax ? [
                     'id' => $item->tax->id,
                     'name' => $item->tax->name,
-                    'percentage' => (float) $item->tax->percentage,
+                    'percentage' => (float) ($item->tax_rate ?? $item->tax->percentage),
                     'sri_code' => $item->tax->sri_code,
                 ] : null,
             ])->values()->all(),
+            'receivables' => $document->relationLoaded('receivables')
+                ? $document->receivables->map(fn ($receivable) => [
+                    'id' => $receivable->id,
+                    'installment_number' => (int) $receivable->installment_number,
+                    'due_date' => optional($receivable->due_date)->toDateString(),
+                    'amount' => (float) $receivable->amount,
+                    'paid_amount' => (float) $receivable->paid_amount,
+                    'balance' => (float) $receivable->balance,
+                    'status' => $receivable->status,
+                ])->values()->all()
+                : [],
             'created_at' => optional($document->created_at)->toDateTimeString(),
             'updated_at' => optional($document->updated_at)->toDateTimeString(),
         ];
@@ -207,6 +258,7 @@ class SerializedData
 
         $stock = (int) $inventoryRows->sum('stock');
         $reservedStock = (int) $inventoryRows->sum('reserved_stock');
+        $inventoryValue = round((float) $inventoryRows->sum('inventory_value'), 2);
         $minStock = $inventoryRows->pluck('min_stock')->filter(fn ($value) => $value !== null)->min();
 
         return [
@@ -215,6 +267,9 @@ class SerializedData
                 'reserved_stock' => $reservedStock,
                 'available_stock' => max(0, $stock - $reservedStock),
                 'min_stock' => $minStock !== null ? (int) $minStock : null,
+                'average_unit_cost' => $stock > 0 ? round($inventoryValue / $stock, 6) : 0.0,
+                'inventory_value' => $inventoryValue,
+                'cost_is_estimated' => $inventoryRows->contains(fn (Inventory $row): bool => (bool) $row->cost_is_estimated),
                 'rows' => $inventoryRows
                     ->map(fn (Inventory $inventory) => self::serializeInventory($inventory))
                     ->values(),
@@ -236,6 +291,10 @@ class SerializedData
             'reserved_stock' => (int) $inventory->reserved_stock,
             'available_stock' => max(0, (int) $inventory->stock - (int) $inventory->reserved_stock),
             'min_stock' => $inventory->min_stock !== null ? (int) $inventory->min_stock : null,
+            'average_unit_cost' => (float) $inventory->average_unit_cost,
+            'inventory_value' => (float) $inventory->inventory_value,
+            'cost_is_estimated' => (bool) $inventory->cost_is_estimated,
+            'cost_calculated_at' => optional($inventory->cost_calculated_at)->toDateTimeString(),
         ];
     }
 
@@ -248,6 +307,12 @@ class SerializedData
             'warehouse_name' => $movement->warehouse?->name ?? null,
             'type' => $movement->type,
             'quantity' => (float) $movement->quantity,
+            'quantity_before' => $movement->quantity_before,
+            'quantity_after' => $movement->quantity_after,
+            'unit_cost' => $movement->unit_cost !== null ? (float) $movement->unit_cost : null,
+            'cost_total' => $movement->cost_total !== null ? (float) $movement->cost_total : null,
+            'cost_source' => $movement->cost_source,
+            'cost_is_estimated' => (bool) $movement->cost_is_estimated,
             'batch' => $movement->batch,
             'reason' => $movement->reason,
             'reference_id' => $movement->reference_id,

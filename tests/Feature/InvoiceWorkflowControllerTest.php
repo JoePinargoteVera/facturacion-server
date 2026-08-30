@@ -1,9 +1,13 @@
 <?php
 
+use App\Actions\IssueInvoiceAction;
+use App\Jobs\ProcessSriInvoice;
+use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\DigitalCertificate;
 use App\Models\Document;
 use App\Models\DocumentItem;
+use App\Models\IdempotencyKey;
 use App\Models\Partner;
 use App\Models\Permission;
 use App\Models\Product;
@@ -13,16 +17,22 @@ use App\Models\Tax;
 use App\Models\User;
 use App\Services\InvoiceService;
 use App\Services\SriService;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
-use Mockery\MockInterface;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
 uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    config()->set('services.xml_signer.token', 'signer-test-token');
+    Queue::fake();
+});
 
 it('crea una factura en borrador con el esquema actual', function () {
     $context = buildInvoiceContext();
@@ -122,6 +132,7 @@ it('firma el xml y envia el p12 y claves cifrados al microservicio', function ()
     $cryptoSecret = '0123456789abcdef0123456789abcdef';
 
     config()->set('services.xml_signer.url', 'http://signer.test');
+    config()->set('services.xml_signer.token', 'signer-test-token');
     config()->set('services.xml_signer.request_crypto_enabled', true);
     config()->set('services.xml_signer.request_crypto_secret_base64', base64_encode($cryptoSecret));
 
@@ -151,6 +162,7 @@ it('firma el xml y envia el p12 y claves cifrados al microservicio', function ()
         $payload = $request->data();
         $material = $payload['signerMaterial'] ?? null;
 
+        expect($request->hasHeader('Authorization', 'Bearer signer-test-token'))->toBeTrue();
         expect($payload['xml'] ?? null)->toBeString()->toContain('<factura');
         expect($material)->toBeArray();
         expect($material)->toHaveKeys([
@@ -243,7 +255,8 @@ it('usa el p12 configurado por archivo cuando no hay certificado en base', funct
     config()->set('services.xml_signer.keystore_alias', 'archivo-local');
     config()->set('services.xml_signer.keystore_type', 'pkcs12');
     config()->set('services.xml_signer.full_chain', false);
-    config()->set('services.xml_signer.request_crypto_enabled', false);
+    config()->set('services.xml_signer.request_crypto_enabled', true);
+    config()->set('services.xml_signer.request_crypto_secret_base64', base64_encode('0123456789abcdef0123456789abcdef'));
 
     $signedXml = '<?xml version="1.0" encoding="UTF-8"?><factura id="comprobante"><Signature>ok</Signature></factura>';
 
@@ -260,18 +273,23 @@ it('usa el p12 configurado por archivo cuando no hay certificado en base', funct
     $response->assertOk();
     expect($response->getContent())->toBe($signedXml);
 
-    Http::assertSent(function (Request $request) use ($certificateBinary, $certificatePassword, $keyPassword) {
+    Http::assertSent(function (Request $request) {
         $payload = $request->data();
         $material = $payload['signerMaterial'] ?? null;
 
         expect($request->url())->toBe('http://signer.test/api/sign');
+        expect($request->hasHeader('Authorization', 'Bearer signer-test-token'))->toBeTrue();
         expect($material)->toBeArray();
-        expect($material['keystoreBase64'] ?? null)->toBe(base64_encode($certificateBinary));
-        expect($material['keystorePassword'] ?? null)->toBe($certificatePassword);
-        expect($material['keyPassword'] ?? null)->toBe($keyPassword);
         expect($material['alias'] ?? null)->toBe('archivo-local');
         expect($material['keystoreType'] ?? null)->toBe('pkcs12');
         expect($material['fullChain'] ?? null)->toBeFalse();
+        expect($material)->toHaveKeys([
+            'keystoreBase64Encrypted',
+            'keystoreIvBase64',
+            'keystorePasswordEncrypted',
+            'keystorePasswordIvBase64',
+        ]);
+        expect($material)->not->toHaveKeys(['keystoreBase64', 'keystorePassword', 'keyPassword']);
 
         return true;
     });
@@ -288,12 +306,6 @@ it('crea secuencia automatica al emitir una factura sin configuracion previa', f
     $headers = authHeadersForCompany($context['company']->id);
 
     expect(Sequence::query()->count())->toBe(0);
-
-    $this->mock(SriService::class, function (MockInterface $mock) {
-        $mock->shouldReceive('process')
-            ->once()
-            ->andReturnUsing(fn (Document $document) => $document->fresh());
-    });
 
     $response = $this
         ->withHeaders($headers)
@@ -314,7 +326,7 @@ it('crea secuencia automatica al emitir una factura sin configuracion previa', f
             ],
         ]);
 
-    $response->assertCreated();
+    $response->assertAccepted();
 
     $sequence = Sequence::query()
         ->where('company_id', $context['company']->id)
@@ -324,10 +336,10 @@ it('crea secuencia automatica al emitir una factura sin configuracion previa', f
     expect($sequence)->not->toBeNull();
     expect($sequence?->establishment)->toBe('001');
     expect($sequence?->emission_point)->toBe('001');
-    expect((int) $sequence?->current_number)->toBe(0);
+    expect((int) $sequence?->current_number)->toBe(1);
 });
 
-it('incrementa la secuencia solo cuando la factura se autoriza', function () {
+it('mantiene la secuencia reservada cuando la factura se autoriza', function () {
     $context = buildInvoiceContext();
     $invoiceService = app(InvoiceService::class);
 
@@ -335,7 +347,7 @@ it('incrementa la secuencia solo cuando la factura se autoriza', function () {
 
     expect($numberData['sequential'])->toBe('000000001');
     expect(Sequence::query()->count())->toBe(1);
-    expect((int) Sequence::query()->first()->current_number)->toBe(0);
+    expect((int) Sequence::query()->first()->current_number)->toBe(1);
 
     $document = Document::query()->create([
         'id' => (string) Str::uuid(),
@@ -453,6 +465,471 @@ it('no permite ver facturas de otra compania', function () {
         ->assertNotFound();
 });
 
+it('expone un preview decimal autoritativo para impuestos incluidos y excluidos', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $tax15 = Tax::query()->forceCreate([
+        'id' => (string) Str::uuid(),
+        'company_id' => $context['company']->id,
+        'name' => 'IVA 15%',
+        'percentage' => 15,
+        'sri_code' => '4',
+        'active' => true,
+    ]);
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices/preview', [
+        'company_id' => (string) Str::uuid(),
+        'currency' => 'USD',
+        'items' => [
+            [
+                'tax_id' => $context['tax']->id,
+                'description' => 'IVA excluido',
+                'quantity' => '2',
+                'unit_price' => '10',
+                'discount' => '1',
+                'tax_included' => false,
+            ],
+            [
+                'tax_id' => $tax15->id,
+                'description' => 'IVA incluido',
+                'quantity' => '2',
+                'unit_price' => '11.50',
+                'discount' => '0',
+                'tax_included' => true,
+            ],
+            [
+                'tax_id' => null,
+                'description' => 'Tarifa cero',
+                'quantity' => '3.333',
+                'unit_price' => '0.10',
+                'discount' => '0.01',
+                'tax_included' => false,
+            ],
+        ],
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('data.rounding', 'HALF_UP_PER_LINE')
+        ->assertJsonPath('data.gross_subtotal', '40.33')
+        ->assertJsonPath('data.discount_total', '1.01')
+        ->assertJsonPath('data.subtotal', '39.32')
+        ->assertJsonPath('data.tax_total', '5.28')
+        ->assertJsonPath('data.total', '44.60')
+        ->assertJsonPath('data.lines.1.unit_price', '10.000000')
+        ->assertJsonPath('data.lines.1.tax_amount', '3.00');
+});
+
+it('impide usar impuestos de otra empresa en el preview', function (): void {
+    $context = buildInvoiceContext();
+    $otherContext = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices/preview', [
+        'currency' => 'USD',
+        'items' => [[
+            'tax_id' => $otherContext['tax']->id,
+            'description' => 'Impuesto ajeno',
+            'quantity' => '1',
+            'unit_price' => '10',
+            'discount' => '0',
+        ]],
+    ]);
+
+    $response->assertUnprocessable()->assertJsonFragment([
+        'items.0.tax_id' => ['El impuesto debe estar activo y pertenecer a la empresa del usuario.'],
+    ]);
+});
+
+it('persiste exactamente los snapshots obtenidos por el motor decimal', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => 'Precio con IVA',
+            'quantity' => '2',
+            'unit_price' => '11.20',
+            'discount' => '0',
+            'tax_included' => true,
+        ]],
+    ]);
+
+    $response->assertCreated()
+        ->assertJsonPath('data.subtotal', 20)
+        ->assertJsonPath('data.tax_total', 2.4)
+        ->assertJsonPath('data.total', 22.4)
+        ->assertJsonPath('data.items.0.tax_included', true)
+        ->assertJsonPath('data.items.0.tax_rate', 12)
+        ->assertJsonPath('data.items.0.tax_amount', 2.4);
+
+    $this->assertDatabaseHas('document_items', [
+        'source_unit_price' => 11.2,
+        'unit_price' => 10,
+        'subtotal' => 20,
+        'tax_rate' => 12,
+        'tax_amount' => 2.4,
+        'total' => 22.4,
+    ]);
+
+    $document = Document::query()->findOrFail($response->json('data.id'));
+    $xml = app(SriService::class)->generateXml($document);
+
+    expect($xml)->toContain('<cantidad>2.000000</cantidad>')
+        ->and($xml)->toContain('<precioUnitario>10.000000</precioUnitario>')
+        ->and($xml)->toContain('<totalSinImpuestos>20.00</totalSinImpuestos>')
+        ->and($xml)->toContain('<valor>2.40</valor>')
+        ->and($xml)->toContain('<importeTotal>22.40</importeTotal>');
+});
+
+it('rechaza totales manipulados y descuentos superiores al importe bruto', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $manipulatedResponse = $this->withHeaders($headers)->postJson('/api/invoices/preview', [
+        'currency' => 'USD',
+        'total' => '0.01',
+        'items' => [[
+            'description' => 'Manipulada',
+            'quantity' => '1',
+            'unit_price' => '10',
+            'discount' => '10.01',
+        ]],
+    ]);
+
+    $manipulatedResponse->assertUnprocessable()
+        ->assertJsonPath('error.total.0', 'El campo total está prohibido.');
+
+    $this->withHeaders($headers)->postJson('/api/invoices/preview', [
+        'currency' => 'USD',
+        'items' => [[
+            'description' => 'Descuento invalido',
+            'quantity' => '1',
+            'unit_price' => '10',
+            'discount' => '10.01',
+        ]],
+    ])->assertUnprocessable()->assertJsonPath('message', 'El descuento de la linea 1 no puede superar su importe bruto.');
+});
+
+it('permite editar solo borradores y recalcula sus snapshots monetarios', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $created = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => 'Version inicial',
+            'quantity' => '1',
+            'unit_price' => '10',
+            'discount' => '0',
+        ]],
+    ])->assertCreated();
+
+    $documentId = (string) $created->json('data.id');
+
+    $this->withHeaders($headers)->putJson("/api/invoices/{$documentId}", [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => 'Version recalculada',
+            'quantity' => '2',
+            'unit_price' => '10',
+            'discount' => '1',
+        ]],
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'draft')
+        ->assertJsonPath('data.subtotal', 19)
+        ->assertJsonPath('data.tax_total', 2.28)
+        ->assertJsonPath('data.total', 21.28)
+        ->assertJsonPath('data.items.0.description', 'Version recalculada');
+
+    $this->assertDatabaseCount('document_items', 1);
+    $this->assertDatabaseHas('audit_logs', [
+        'action' => 'updated',
+        'table_name' => 'documents',
+        'record_id' => $documentId,
+    ]);
+});
+
+it('sella la factura emitida y genera el xml desde el snapshot inmutable', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $created = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => 'Concepto original',
+            'quantity' => '1',
+            'unit_price' => '20',
+            'discount' => '0',
+        ]],
+    ])->assertCreated();
+
+    $document = Document::query()->findOrFail($created->json('data.id'));
+    $action = app(IssueInvoiceAction::class);
+    $action->execute($document);
+
+    $issued = $document->fresh();
+    expect($issued?->issued_snapshot)->toBeArray()
+        ->and($issued?->issued_at)->not->toBeNull();
+
+    $context['company']->forceFill(['name' => 'Compania alterada'])->save();
+    $context['partner']->forceFill(['name' => 'Cliente alterado'])->save();
+    $context['product']->forceFill(['sku' => 'SKU-ALTERADO'])->save();
+    $context['tax']->forceFill(['percentage' => 15])->save();
+
+    $xml = $this->withHeaders($headers)->get("/api/invoices/{$document->id}/xml")
+        ->assertOk()
+        ->getContent();
+
+    expect($xml)->toContain('<razonSocial>Compania Demo</razonSocial>')
+        ->and($xml)->toContain('<razonSocialComprador>Cliente Demo</razonSocialComprador>')
+        ->and($xml)->toContain('<codigoPrincipal>SERV-001</codigoPrincipal>')
+        ->and($xml)->toContain('<tarifa>12.00</tarifa>')
+        ->and($xml)->not->toContain('alterado');
+
+    $this->withHeaders($headers)->putJson("/api/invoices/{$document->id}", [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'items' => [[
+            'description' => 'Intento de mutacion',
+            'quantity' => '1',
+            'unit_price' => '1',
+        ]],
+    ])->assertConflict()->assertJsonPath('message', 'Solo se puede modificar una factura en estado borrador.');
+
+    expect($document->fresh()->items()->first()?->description)->toBe('Concepto original');
+});
+
+it('anula un borrador con motivo y bloquea nuevas transiciones', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $created = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'description' => 'Borrador anulable',
+            'quantity' => '1',
+            'unit_price' => '10',
+        ]],
+    ])->assertCreated();
+
+    $documentId = (string) $created->json('data.id');
+
+    $this->withHeaders($headers)->postJson("/api/invoices/{$documentId}/cancel", [
+        'reason' => 'Solicitud expresa del cliente.',
+    ])->assertOk()
+        ->assertJsonPath('data.status', 'cancelled')
+        ->assertJsonPath('data.cancellation_reason', 'Solicitud expresa del cliente.');
+
+    $cancelled = Document::query()->findOrFail($documentId);
+    expect($cancelled->cancelled_at)->not->toBeNull()
+        ->and($cancelled->cancelled_by)->not->toBeNull();
+
+    $audit = AuditLog::query()
+        ->where('table_name', 'documents')
+        ->where('record_id', $documentId)
+        ->where('action', 'updated')
+        ->latest()
+        ->firstOrFail();
+
+    expect(data_get($audit->old_data, 'status'))->toBe('draft')
+        ->and(data_get($audit->new_data, 'status'))->toBe('cancelled')
+        ->and($audit->user_id)->not->toBeNull();
+
+    $this->withHeaders($headers)->postJson("/api/invoices/{$documentId}/cancel", [
+        'reason' => 'Segundo intento invalido.',
+    ])->assertConflict();
+
+    $this->withHeaders($headers)->postJson("/api/invoices/{$documentId}/issue")
+        ->assertConflict();
+});
+
+it('exige una clave idempotente valida para crear facturas', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    unset($headers['Idempotency-Key']);
+
+    $this->withHeaders($headers)
+        ->postJson('/api/invoices', invoiceRequestPayload($context))
+        ->assertBadRequest()
+        ->assertJsonPath('success', false);
+
+    expect(Document::query()->where('company_id', $context['company']->id)->count())->toBe(0);
+});
+
+it('reproduce la primera respuesta para la misma clave y payload', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = 'invoice-replay-key-001';
+    $payload = invoiceRequestPayload($context);
+
+    $first = $this->withHeaders($headers)->postJson('/api/invoices', $payload)
+        ->assertCreated()
+        ->assertHeader('Idempotency-Replayed', 'false');
+
+    $reorderedPayload = [
+        'items' => $payload['items'],
+        'issue_now' => false,
+        'currency' => 'USD',
+        'partner_id' => $context['partner']->id,
+    ];
+
+    $replayed = $this->withHeaders($headers)->postJson('/api/invoices', $reorderedPayload)
+        ->assertCreated()
+        ->assertHeader('Idempotency-Replayed', 'true');
+
+    expect($replayed->json('data.id'))->toBe($first->json('data.id'))
+        ->and(Document::query()->where('company_id', $context['company']->id)->count())->toBe(1);
+
+    $this->assertDatabaseHas('idempotency_keys', [
+        'company_id' => $context['company']->id,
+        'operation' => 'invoices.store',
+        'key' => 'invoice-replay-key-001',
+        'state' => 'completed',
+        'response_status' => 201,
+    ]);
+});
+
+it('rechaza reutilizar una clave con un payload diferente', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = 'invoice-conflict-key-001';
+
+    $this->withHeaders($headers)
+        ->postJson('/api/invoices', invoiceRequestPayload($context, 'Concepto inicial'))
+        ->assertCreated();
+
+    $this->withHeaders($headers)
+        ->postJson('/api/invoices', invoiceRequestPayload($context, 'Concepto alterado'))
+        ->assertConflict()
+        ->assertJsonPath('message', 'La clave idempotente ya fue utilizada con un payload diferente.');
+
+    expect(Document::query()->where('company_id', $context['company']->id)->count())->toBe(1);
+});
+
+it('rechaza temporalmente una solicitud idempotente que sigue en proceso', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = 'invoice-processing-key-001';
+    $payload = invoiceRequestPayload($context);
+
+    $this->withHeaders($headers)->postJson('/api/invoices', $payload)->assertCreated();
+
+    IdempotencyKey::query()
+        ->where('company_id', $context['company']->id)
+        ->where('key', 'invoice-processing-key-001')
+        ->update(['state' => 'processing']);
+
+    $this->withHeaders($headers)
+        ->postJson('/api/invoices', $payload)
+        ->assertConflict()
+        ->assertHeader('Retry-After', '1');
+
+    expect(Document::query()->where('company_id', $context['company']->id)->count())->toBe(1);
+});
+
+it('permite operaciones distintas con claves distintas y aísla la clave por empresa', function (): void {
+    $firstContext = buildInvoiceContext();
+    $secondContext = buildInvoiceContext();
+    $sharedKey = 'tenant-shared-key-001';
+    $firstHeaders = authHeadersForCompany($firstContext['company']->id);
+    $secondHeaders = authHeadersForCompany($secondContext['company']->id);
+    $firstHeaders['Idempotency-Key'] = $sharedKey;
+    $secondHeaders['Idempotency-Key'] = $sharedKey;
+
+    $this->withHeaders($firstHeaders)
+        ->postJson('/api/invoices', invoiceRequestPayload($firstContext))
+        ->assertCreated();
+    JWTAuth::unsetToken();
+    app('auth')->forgetGuards();
+    $this->withHeaders($secondHeaders)
+        ->postJson('/api/invoices', invoiceRequestPayload($secondContext))
+        ->assertCreated();
+
+    JWTAuth::unsetToken();
+    app('auth')->forgetGuards();
+    $firstHeaders['Idempotency-Key'] = 'tenant-new-key-002';
+    $this->withHeaders($firstHeaders)
+        ->postJson('/api/invoices', invoiceRequestPayload($firstContext, 'Segunda factura'))
+        ->assertCreated();
+
+    expect(Document::query()->where('company_id', $firstContext['company']->id)->count())->toBe(2)
+        ->and(Document::query()->where('company_id', $secondContext['company']->id)->count())->toBe(1);
+});
+
+it('reproduce la emision sin repetir SRI ni reserva de secuencia', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = 'create-before-issue-001';
+
+    $created = $this->withHeaders($headers)
+        ->postJson('/api/invoices', invoiceRequestPayload($context))
+        ->assertCreated();
+
+    $headers['Idempotency-Key'] = 'issue-replay-key-001';
+    $path = '/api/invoices/'.$created->json('data.id').'/issue';
+
+    $first = $this->withHeaders($headers)->postJson($path)
+        ->assertAccepted()
+        ->assertHeader('Idempotency-Replayed', 'false');
+    $replayed = $this->withHeaders($headers)->postJson($path)
+        ->assertAccepted()
+        ->assertHeader('Idempotency-Replayed', 'true');
+
+    expect($replayed->json('data.id'))->toBe($first->json('data.id'))
+        ->and((int) Sequence::query()->firstOrFail()->current_number)->toBe(1);
+
+    $this->withHeaders($headers)->getJson('/api/invoices/'.$created->json('data.id').'/sri-status')
+        ->assertOk()
+        ->assertJsonPath('data.sri_process.state', 'queued')
+        ->assertJsonPath('data.sri_process.stage', 'queued');
+
+    $headers['Idempotency-Key'] = 'issue-retry-while-queued-001';
+    $this->withHeaders($headers)->postJson('/api/invoices/'.$created->json('data.id').'/sri-retry')
+        ->assertAccepted();
+
+    Queue::assertPushed(ProcessSriInvoice::class, 1);
+});
+
+it('reserva secuenciales consecutivos y rechaza dos secuencias activas', function (): void {
+    $context = buildInvoiceContext();
+    $service = app(InvoiceService::class);
+
+    $first = $service->reserveInvoiceNumberData($context['company']->id);
+    $second = $service->reserveInvoiceNumberData($context['company']->id);
+
+    expect($first['sequential'])->toBe('000000001')
+        ->and($second['sequential'])->toBe('000000002')
+        ->and((int) Sequence::query()->firstOrFail()->current_number)->toBe(2);
+
+    expect(fn () => Sequence::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $context['company']->id,
+        'document_type' => 'invoice',
+        'establishment' => '002',
+        'emission_point' => '001',
+        'active' => true,
+        'current_number' => 0,
+    ]))->toThrow(QueryException::class);
+});
+
 function buildInvoiceContext(): array
 {
     $ruc = '179'.str_pad((string) random_int(0, 9999999999), 10, '0', STR_PAD_LEFT);
@@ -502,6 +979,23 @@ function buildInvoiceContext(): array
     return compact('company', 'partner', 'tax', 'product');
 }
 
+function invoiceRequestPayload(array $context, string $description = 'Servicio idempotente'): array
+{
+    return [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => $description,
+            'quantity' => '1',
+            'unit_price' => '10',
+            'discount' => '0',
+        ]],
+    ];
+}
+
 function authHeadersForCompany(string $companyId): array
 {
     $user = User::query()->create([
@@ -519,6 +1013,7 @@ function authHeadersForCompany(string $companyId): array
 
     return [
         'Authorization' => "Bearer {$token}",
+        'Idempotency-Key' => (string) Str::uuid(),
     ];
 }
 
@@ -527,7 +1022,9 @@ function assignInvoicePermissions(User $user): void
     $permissions = collect([
         'documents.create',
         'documents.read',
+        'documents.update',
         'documents.issue',
+        'documents.cancel',
     ])->map(function (string $name) {
         return Permission::query()->firstOrCreate(
             ['name' => $name],

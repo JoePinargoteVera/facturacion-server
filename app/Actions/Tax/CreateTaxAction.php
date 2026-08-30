@@ -17,6 +17,7 @@ class CreateTaxAction
                 'active' => $data['active'] ?? true,
                 'sri_code' => $data['sri_code'] ?? null,
             ]);
+
             return $tax;
         });
     }

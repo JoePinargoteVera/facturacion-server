@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\SriLogs;
 use App\Http\Requests\StoreSriLogsRequest;
 use App\Http\Requests\UpdateSriLogsRequest;
+use App\Models\SriLogs;
 
 class SriLogsController extends Controller
 {

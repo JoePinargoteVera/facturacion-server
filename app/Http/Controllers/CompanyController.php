@@ -11,7 +11,6 @@ use App\Support\ApiResponse;
 use App\support\SerializedData;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
 
 class CompanyController extends Controller
 {
@@ -23,12 +22,13 @@ class CompanyController extends Controller
         return ApiResponse::success('compañia creada con exito', SerializedData::serializeCompany($company));
     }
 
-    public function index()
+    public function index(Request $request)
     {
         $items = Company::query()
-            ->orderBy('name','asc')
+            ->whereKey($request->user()->company_id)
+            ->orderBy('name', 'asc')
             ->get()
-            ->map(fn(Company $company) => SerializedData::serializeCompany($company));
+            ->map(fn (Company $company) => SerializedData::serializeCompany($company));
 
         return ApiResponse::success('Compañias obtenidas con exito', $items, Response::HTTP_OK);
     }
@@ -36,9 +36,9 @@ class CompanyController extends Controller
     /**
      * Display the specified resource.
      */
-    public function show(mixed $id)
+    public function show(Request $request, mixed $id)
     {
-        $company = Company::findOrFail($id);
+        $company = Company::query()->whereKey($request->user()->company_id)->whereKey($id)->firstOrFail();
 
         return ApiResponse::success('Compañia obtenida con exito', SerializedData::serializeCompany($company), Response::HTTP_OK);
     }
@@ -49,7 +49,7 @@ class CompanyController extends Controller
     public function edit(UpdateCompanyRequest $request, UpdateCompanyAction $action, mixed $id)
     {
         $data = $request->validated();
-        $company = Company::findOrFail($id);
+        $company = Company::query()->whereKey($request->user()->company_id)->whereKey($id)->firstOrFail();
         $companyUpdated = $action->execute($company, $data);
 
         return ApiResponse::success('compañia actualizada con exito', SerializedData::serializeCompany($companyUpdated));

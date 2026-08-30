@@ -16,7 +16,7 @@ class UpdateTaxAction
                 'percentage' => $data['percentage'] ?? $tax->percentage,
                 'active' => $data['active'] ?? $tax->active,
                 'company_id' => $data['company_id'] ?? $tax->company_id,
-                'sri_code' => $data['sri_code'] ?? $tax->sri_code
+                'sri_code' => $data['sri_code'] ?? $tax->sri_code,
             ]);
 
             return $tax;

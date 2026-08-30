@@ -5,14 +5,15 @@ namespace App\Models;
 use App\Models\Concerns\Auditable;
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\HasActive;
+use Database\Factories\TaxesFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Tax extends Model
 {
-    /** @use HasFactory<\Database\Factories\TaxesFactory> */
-    use HasFactory, HasActive, Auditable, HasUuids, BelongsToCompany;
+    /** @use HasFactory<TaxesFactory> */
+    use Auditable, BelongsToCompany, HasActive, HasFactory, HasUuids;
 
     public $incrementing = false;
 
@@ -23,7 +24,7 @@ class Tax extends Model
     protected $fillable = [
         'name',
         'percentage',
-        'sri_code'
+        'sri_code',
     ];
 
     protected $casts = [

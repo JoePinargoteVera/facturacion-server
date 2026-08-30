@@ -13,11 +13,15 @@ use Illuminate\Http\Request;
 
 class PartnerController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $partners = Partner::active()
+        $partners = Partner::active()->with('roles')
+            ->when($request->filled('role'), fn ($query) => $query->whereHas(
+                'roles',
+                fn ($roles) => $roles->where('role', $request->query('role'))->where('active', true),
+            ))
             ->orderBy('name')->get()
-            ->map(fn(Partner $partner) => SerializedData::serializePartner($partner));
+            ->map(fn (Partner $partner) => SerializedData::serializePartner($partner));
 
         return ApiResponse::success('Partners obtenidos con exito', $partners);
     }
@@ -32,7 +36,7 @@ class PartnerController extends Controller
 
     public function show(mixed $id)
     {
-        $partner = Partner::active()->where('id',$id)->firstOrFail();
+        $partner = Partner::active()->with('roles')->where('id', $id)->firstOrFail();
 
         return ApiResponse::success('Partner obtenido con exito', SerializedData::serializePartner($partner));
     }
@@ -47,8 +51,11 @@ class PartnerController extends Controller
 
     public function softDelete(mixed $id)
     {
-        $partner = Partner::active()->where('id',$id)->firstOrFail();
-        $partner->updateOrFail(['active' => false]);
+        $partner = Partner::active()->where('id', $id)->firstOrFail();
+        $partner->getConnection()->transaction(function () use ($partner): void {
+            $partner->updateOrFail(['active' => false]);
+            $partner->roles()->update(['active' => false]);
+        });
 
         return ApiResponse::success('Partner eliminado con exito');
     }

@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 /**
- * @mixin \Illuminate\Database\Eloquent\Model
+ * @mixin Model
  */
 trait Auditable
 {
@@ -88,7 +88,7 @@ trait Auditable
 
     protected static function filterAuditData(Model $model, ?array $data): ?array
     {
-        if (!$data) {
+        if (! $data) {
             return $data;
         }
 

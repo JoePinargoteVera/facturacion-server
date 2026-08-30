@@ -30,7 +30,11 @@ class XmlSigner
         $connectTimeout = (int) config('services.xml_signer.connect_timeout', 5);
         $retries = max(0, (int) config('services.xml_signer.retries', 2));
         $retrySleepMs = max(0, (int) config('services.xml_signer.retry_sleep_ms', 300));
-        $token = (string) config('services.xml_signer.token', '');
+        $token = trim((string) config('services.xml_signer.token', ''));
+
+        if ($token === '') {
+            throw new RuntimeException('XML_SIGNER_TOKEN es obligatorio para invocar el microservicio de firma.');
+        }
 
         $payload = [
             'xml' => $xml,
@@ -48,17 +52,13 @@ class XmlSigner
                 ->connectTimeout($connectTimeout)
                 ->retry($retries, $retrySleepMs);
 
-            if ($token !== '') {
-                $request = $request->withToken($token);
-            }
-
-
+            $request = $request->withToken($token);
             $response = $request->post('/api/sign', $payload);
 
             // return $response;
         } catch (Throwable $e) {
             // dd($response->body());
-            throw new RuntimeException('No se pudo conectar con el microservicio de firma.' . $e->getMessage());
+            throw new RuntimeException('No se pudo conectar con el microservicio de firma.'.$e->getMessage());
         }
 
         // dd($response->json());

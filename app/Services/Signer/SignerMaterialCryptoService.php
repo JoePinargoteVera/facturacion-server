@@ -8,8 +8,10 @@ class SignerMaterialCryptoService
 {
     public function toRequestPayload(SignerMaterialPayload $payload): array
     {
-        if (!$this->isEnabled()) {
-            return $payload->toArray();
+        if (! $this->isEnabled()) {
+            throw new RuntimeException(
+                'XML_SIGNER_REQUEST_CRYPTO_ENABLED debe permanecer activo para enviar material de firma.'
+            );
         }
 
         $keystoreEncrypted = $this->encrypt($payload->keystoreBase64);
@@ -56,12 +58,12 @@ class SignerMaterialCryptoService
             $tag
         );
 
-        if (!is_string($cipherRaw)) {
+        if (! is_string($cipherRaw)) {
             throw new RuntimeException('No se pudo encriptar el material de firma para el microservicio.');
         }
 
         return [
-            'cipherTextBase64' => base64_encode($cipherRaw . $tag),
+            'cipherTextBase64' => base64_encode($cipherRaw.$tag),
             'ivBase64' => base64_encode($iv),
         ];
     }
@@ -76,12 +78,12 @@ class SignerMaterialCryptoService
         }
 
         $binaryKey = base64_decode($secretBase64, true);
-        if (!is_string($binaryKey)) {
+        if (! is_string($binaryKey)) {
             throw new RuntimeException('XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64 no es Base64 valido.');
         }
 
         $length = strlen($binaryKey);
-        if (!in_array($length, [16, 24, 32], true)) {
+        if (! in_array($length, [16, 24, 32], true)) {
             throw new RuntimeException(
                 'La llave AES para request crypto debe tener 16, 24 o 32 bytes (128/192/256 bits).'
             );

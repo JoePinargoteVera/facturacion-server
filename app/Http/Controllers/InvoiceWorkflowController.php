@@ -2,26 +2,52 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\CancelInvoiceAction;
 use App\Actions\CreateInvoiceAction;
 use App\Actions\IssueInvoiceAction;
+use App\Actions\UpdateInvoiceAction;
+use App\Domain\Billing\DocumentStateException;
+use App\Http\Requests\Invoice\CancelInvoiceRequest;
+use App\Http\Requests\Invoice\PreviewInvoiceRequest;
 use App\Http\Requests\Invoice\StoreInvoiceRequest;
+use App\Http\Requests\Invoice\UpdateInvoiceRequest;
+use App\Http\Resources\InvoicePreviewResource;
 use App\Models\Document;
 use App\Models\User;
+use App\Services\InvoiceCalculationService;
 use App\Services\SriService;
 use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
 
 class InvoiceWorkflowController extends Controller
 {
+    public function preview(
+        PreviewInvoiceRequest $request,
+        InvoiceCalculationService $calculationService,
+    ): JsonResponse {
+        try {
+            $payload = $request->validated();
+            $result = $calculationService->calculate(
+                (string) $payload['company_id'],
+                $payload['items'],
+                (string) $payload['currency'],
+            );
+
+            return (new InvoicePreviewResource($result))->response();
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = Document::query()
             ->where('type', 'invoice')
-            ->with(['partner:id,name,identification', 'company:id,name', 'items'])
+            ->with(['partner:id,name,identification', 'company:id,name', 'items', 'receivables'])
             ->orderByDesc('issue_date')
             ->orderByDesc('created_at');
 
@@ -38,7 +64,7 @@ class InvoiceWorkflowController extends Controller
         $documents = $query->limit((int) $request->query('limit', 100))->get();
 
         return response()->json([
-            'data' => $documents->map(fn(Document $document) => SerializedData::serializeDocument($document))->values(),
+            'data' => $documents->map(fn (Document $document) => SerializedData::serializeDocument($document))->values(),
         ]);
     }
 
@@ -52,7 +78,7 @@ class InvoiceWorkflowController extends Controller
             $issueNow = (bool) ($payload['issue_now'] ?? true);
             unset($payload['issue_now']);
 
-            if ($issueNow && !$request->user()?->hasPermission('documents.issue')) {
+            if ($issueNow && ! $request->user()?->hasPermission('documents.issue')) {
                 return response()->json([
                     'message' => 'No tienes permisos para emitir facturas',
                 ], 403);
@@ -63,7 +89,7 @@ class InvoiceWorkflowController extends Controller
             if ($issueNow) {
                 $document = $issueInvoiceAction->execute($document);
             } else {
-                $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs']);
+                $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
             }
 
             return response()->json([
@@ -71,7 +97,9 @@ class InvoiceWorkflowController extends Controller
                     ? 'Factura creada y enviada a flujo SRI.'
                     : 'Factura creada en estado borrador.',
                 'data' => SerializedData::serializeDocument($document),
-            ], 201);
+            ], $issueNow ? 202 : 201);
+        } catch (DocumentStateException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
         } catch (RuntimeException $e) {
             return response()->json([
                 'message' => $e->getMessage(),
@@ -92,9 +120,11 @@ class InvoiceWorkflowController extends Controller
             $processed = $issueInvoiceAction->execute($document);
 
             return response()->json([
-                'message' => 'Proceso SRI ejecutado.',
+                'message' => 'Factura aceptada para procesamiento SRI.',
                 'data' => SerializedData::serializeDocument($processed),
-            ]);
+            ], 202);
+        } catch (DocumentStateException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
         } catch (RuntimeException $e) {
             return response()->json([
                 'message' => $e->getMessage(),
@@ -107,14 +137,78 @@ class InvoiceWorkflowController extends Controller
         }
     }
 
+    public function update(
+        UpdateInvoiceRequest $request,
+        Document $document,
+        UpdateInvoiceAction $updateInvoiceAction,
+    ): JsonResponse {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
+
+        try {
+            $updated = $updateInvoiceAction->execute($document, $request->validated());
+
+            return response()->json([
+                'message' => 'Borrador actualizado.',
+                'data' => SerializedData::serializeDocument($updated),
+            ]);
+        } catch (DocumentStateException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function cancel(
+        CancelInvoiceRequest $request,
+        Document $document,
+        CancelInvoiceAction $cancelInvoiceAction,
+    ): JsonResponse {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
+
+        try {
+            $cancelled = $cancelInvoiceAction->execute(
+                $document,
+                (string) $request->validated('reason'),
+                $request->user() ? (string) $request->user()->getAuthIdentifier() : null,
+            );
+
+            return response()->json([
+                'message' => 'Factura anulada.',
+                'data' => SerializedData::serializeDocument($cancelled),
+            ]);
+        } catch (DocumentStateException $e) {
+            return response()->json(['message' => $e->getMessage()], 409);
+        }
+    }
+
     public function show(Document $document): JsonResponse
     {
         $this->ensureDocumentBelongsToUserCompany($document, request()->user());
-        $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs']);
+        $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
 
         return response()->json([
             'data' => SerializedData::serializeDocument($document),
         ]);
+    }
+
+    public function sriStatus(Document $document): JsonResponse
+    {
+        $this->ensureDocumentBelongsToUserCompany($document, request()->user());
+        $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriProcess']);
+
+        return response()->json([
+            'data' => [
+                'document_id' => $document->id,
+                'status' => $document->status,
+                'sri_status' => $document->sri_status,
+                'sri_process' => SerializedData::serializeDocument($document)['sri_process'],
+            ],
+        ]);
+    }
+
+    public function retrySri(Document $document, IssueInvoiceAction $issueInvoiceAction): JsonResponse
+    {
+        return $this->issue($document, $issueInvoiceAction);
     }
 
     public function xml(Document $document, Request $request, SriService $sriService)
@@ -138,7 +232,7 @@ class InvoiceWorkflowController extends Controller
     {
         $userCompanyId = $user?->company_id;
 
-        if (!$userCompanyId) {
+        if (! $userCompanyId) {
             return;
         }
 
@@ -146,6 +240,4 @@ class InvoiceWorkflowController extends Controller
             throw new NotFoundHttpException('Factura no encontrada.');
         }
     }
-
-    
 }

@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Documents;
 use App\Http\Requests\StoreDocumentsRequest;
 use App\Http\Requests\UpdateDocumentsRequest;
+use App\Models\Documents;
 
 class DocumentsController extends Controller
 {

@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Product extends Model
 {
-    use HasFactory, HasActive, Auditable, HasUuids, BelongsToCompany;
+    use Auditable, BelongsToCompany, HasActive, HasFactory, HasUuids;
 
     public $incrementing = false;
 

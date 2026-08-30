@@ -2,14 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToCompany;
+use Database\Factories\SriLogsFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SriLog extends Model
 {
-    /** @use HasFactory<\Database\Factories\SriLogsFactory> */
-    use HasFactory;
+    /** @use HasFactory<SriLogsFactory> */
+    use BelongsToCompany, HasFactory;
 
     public $incrementing = false;
 
@@ -20,5 +22,10 @@ class SriLog extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(Document::class);
+    }
+
+    public function tenantCompanyIdForCreation(): ?string
+    {
+        return Document::withoutGlobalScopes()->whereKey($this->document_id)->value('company_id');
     }
 }

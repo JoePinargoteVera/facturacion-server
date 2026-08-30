@@ -1,5 +1,8 @@
 @php
-    $formatNumber = static fn ($value) => number_format((float) $value, 2, '.', '');
+    $formatDecimal = static fn ($value, int $scale) => (string) \Brick\Math\BigDecimal::of((string) $value)
+        ->toScale($scale, \Brick\Math\RoundingMode::HalfUp);
+    $formatMoney = static fn ($value) => $formatDecimal($value, 2);
+    $formatQuantity = static fn ($value) => $formatDecimal($value, 6);
     $issueDate = $doc->issue_date ? $doc->issue_date->format('d/m/Y') : now()->format('d/m/Y');
     $emissionType = (string) config('services.sri.emission_type', '1');
 @endphp
@@ -27,25 +30,25 @@
     <tipoIdentificacionComprador>{{ $buyerIdentificationType }}</tipoIdentificacionComprador>
     <razonSocialComprador>{{ $buyerName }}</razonSocialComprador>
     <identificacionComprador>{{ $buyerIdentification }}</identificacionComprador>
-    <totalSinImpuestos>{{ $formatNumber($doc->subtotal) }}</totalSinImpuestos>
-    <totalDescuento>{{ $formatNumber($totalDiscount) }}</totalDescuento>
+    <totalSinImpuestos>{{ $formatMoney($doc->subtotal) }}</totalSinImpuestos>
+    <totalDescuento>{{ $formatMoney($totalDiscount) }}</totalDescuento>
     <totalConImpuestos>@foreach($taxTotals as $tax)
 
       <totalImpuesto>
         <codigo>{{ $tax['codigo'] }}</codigo>
         <codigoPorcentaje>{{ $tax['codigoPorcentaje'] }}</codigoPorcentaje>
-        <baseImponible>{{ $formatNumber($tax['baseImponible']) }}</baseImponible>
-        <valor>{{ $formatNumber($tax['valor']) }}</valor>
+        <baseImponible>{{ $formatMoney($tax['baseImponible']) }}</baseImponible>
+        <valor>{{ $formatMoney($tax['valor']) }}</valor>
       </totalImpuesto>@endforeach
 
     </totalConImpuestos>
     <propina>0.00</propina>
-    <importeTotal>{{ $formatNumber($doc->total) }}</importeTotal>
+    <importeTotal>{{ $formatMoney($doc->total) }}</importeTotal>
     <moneda>{{ $doc->currency ?: 'USD' }}</moneda>
     <pagos>
       <pago>
         <formaPago>{{ $paymentCode }}</formaPago>
-        <total>{{ $formatNumber($doc->total) }}</total>
+        <total>{{ $formatMoney($doc->total) }}</total>
       </pago>
     </pagos>
   </infoFactura>
@@ -54,17 +57,17 @@
     <detalle>
       <codigoPrincipal>{{ $detail['codigoPrincipal'] }}</codigoPrincipal>
       <descripcion>{{ $detail['descripcion'] }}</descripcion>
-      <cantidad>{{ $formatNumber($detail['cantidad']) }}</cantidad>
-      <precioUnitario>{{ $formatNumber($detail['precioUnitario']) }}</precioUnitario>
-      <descuento>{{ $formatNumber($detail['descuento']) }}</descuento>
-      <precioTotalSinImpuesto>{{ $formatNumber($detail['precioTotalSinImpuesto']) }}</precioTotalSinImpuesto>
+      <cantidad>{{ $formatQuantity($detail['cantidad']) }}</cantidad>
+      <precioUnitario>{{ $formatQuantity($detail['precioUnitario']) }}</precioUnitario>
+      <descuento>{{ $formatMoney($detail['descuento']) }}</descuento>
+      <precioTotalSinImpuesto>{{ $formatMoney($detail['precioTotalSinImpuesto']) }}</precioTotalSinImpuesto>
       <impuestos>
         <impuesto>
           <codigo>{{ $detail['impuesto']['codigo'] }}</codigo>
           <codigoPorcentaje>{{ $detail['impuesto']['codigoPorcentaje'] }}</codigoPorcentaje>
-          <tarifa>{{ $formatNumber($detail['impuesto']['tarifa']) }}</tarifa>
-          <baseImponible>{{ $formatNumber($detail['impuesto']['baseImponible']) }}</baseImponible>
-          <valor>{{ $formatNumber($detail['impuesto']['valor']) }}</valor>
+          <tarifa>{{ $formatMoney($detail['impuesto']['tarifa']) }}</tarifa>
+          <baseImponible>{{ $formatMoney($detail['impuesto']['baseImponible']) }}</baseImponible>
+          <valor>{{ $formatMoney($detail['impuesto']['valor']) }}</valor>
         </impuesto>
       </impuestos>
     </detalle>@endforeach

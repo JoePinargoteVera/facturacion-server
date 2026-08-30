@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Domain\Billing\Calculation\InvoiceCalculator;
 use App\Models\Company;
 use App\Models\Document;
-use App\Models\DocumentItem;
 use App\Models\Sequence;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +13,8 @@ use RuntimeException;
 
 class InvoiceService
 {
+    public function __construct(private readonly InvoiceCalculator $calculator) {}
+
     public function calculateTotals(Document $doc): Document
     {
         $doc->loadMissing('items.tax');
@@ -21,30 +23,41 @@ class InvoiceService
             throw new RuntimeException('No se puede calcular totales: la factura no tiene items.');
         }
 
-        $subtotal = 0.0;
-        $taxTotal = 0.0;
+        $calculation = $this->calculator->calculate(
+            $doc->items->map(static fn ($item): array => [
+                'product_id' => $item->product_id,
+                'tax_id' => $item->tax_id,
+                'description' => $item->description,
+                'quantity' => (string) $item->quantity,
+                'unit_price' => (string) ($item->source_unit_price ?? $item->unit_price),
+                'discount' => (string) ($item->source_discount ?? $item->discount ?? '0'),
+                'tax_included' => (bool) $item->tax_included,
+                'tax_rate' => (string) ($item->tax_rate ?? $item->tax?->percentage ?? '0'),
+                'tax_name' => $item->tax?->name,
+                'tax_sri_code' => $item->tax?->sri_code,
+            ])->values()->all(),
+            (string) $doc->currency,
+        );
 
-        foreach ($doc->items as $item) {
-            $lineSubtotal = $this->calculateItemSubtotal($item);
-            $taxRate = $item->tax ? (float) $item->tax->percentage : 15.0;
-            $lineTax = round($lineSubtotal * ($taxRate / 100), 2);
-
-            if ((float) $item->subtotal !== $lineSubtotal) {
-                $item->forceFill(['subtotal' => $lineSubtotal])->save();
-            }
-
-            $subtotal += $lineSubtotal;
-            $taxTotal += $lineTax;
+        foreach ($calculation->lines as $line) {
+            $doc->items[$line->index]->forceFill([
+                'source_unit_price' => $line->sourceUnitPrice,
+                'source_discount' => $line->sourceDiscount,
+                'tax_included' => $line->taxIncluded,
+                'unit_price' => $line->unitPrice,
+                'discount' => $line->discount,
+                'subtotal' => $line->subtotal,
+                'tax_rate' => $line->taxRate,
+                'tax_amount' => $line->taxAmount,
+                'total' => $line->total,
+            ])->save();
         }
 
-        $subtotal = round($subtotal, 2);
-        $taxTotal = round($taxTotal, 2);
-        $total = round($subtotal + $taxTotal, 2);
-
         $doc->forceFill([
-            'subtotal' => $subtotal,
-            'tax_total' => $taxTotal,
-            'total' => $total,
+            'discount_total' => $calculation->discountTotal,
+            'subtotal' => $calculation->subtotal,
+            'tax_total' => $calculation->taxTotal,
+            'total' => $calculation->total,
         ])->save();
 
         return $doc->refresh();
@@ -52,14 +65,22 @@ class InvoiceService
 
     public function reserveInvoiceNumberData(string $companyId): array
     {
-        $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate($companyId);
-        $nextNumber = $this->resolveNextInvoiceSequentialNumber($companyId, (int) $sequence->current_number);
+        return DB::transaction(function () use ($companyId): array {
+            $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate($companyId);
+            $nextNumber = (int) $sequence->current_number + 1;
 
-        return [
-            'sequential' => str_pad((string) $nextNumber, 9, '0', STR_PAD_LEFT),
-            'establishment' => str_pad((string) $sequence->establishment, 3, '0', STR_PAD_LEFT),
-            'emission_point' => str_pad((string) $sequence->emission_point, 3, '0', STR_PAD_LEFT),
-        ];
+            if ($nextNumber > 999999999) {
+                throw new RuntimeException('La secuencia de facturas alcanzo el limite de nueve digitos.');
+            }
+
+            $sequence->forceFill(['current_number' => $nextNumber])->save();
+
+            return [
+                'sequential' => str_pad((string) $nextNumber, 9, '0', STR_PAD_LEFT),
+                'establishment' => str_pad((string) $sequence->establishment, 3, '0', STR_PAD_LEFT),
+                'emission_point' => str_pad((string) $sequence->emission_point, 3, '0', STR_PAD_LEFT),
+            ];
+        });
     }
 
     public function syncAuthorizedInvoiceSequence(Document $doc): void
@@ -88,12 +109,11 @@ class InvoiceService
         string $establishment,
         string $emissionPoint,
         string $sequential
-    ): string
-    {
+    ): string {
         $doc->loadMissing('company');
         $company = $doc->company;
 
-        if (!$company) {
+        if (! $company) {
             throw new RuntimeException('La factura no tiene compania asociada para generar clave de acceso.');
         }
 
@@ -111,30 +131,16 @@ class InvoiceService
         $emissionType = '1';
 
         $base = $issueDate->format('dmY')
-            . '01'
-            . $ruc
-            . $environmentCode
-            . $establishment
-            . $emissionPoint
-            . $sequential
-            . $numericCode
-            . $emissionType;
+            .'01'
+            .$ruc
+            .$environmentCode
+            .$establishment
+            .$emissionPoint
+            .$sequential
+            .$numericCode
+            .$emissionType;
 
-        return $base . $this->modulo11($base);
-    }
-
-    private function calculateItemSubtotal(DocumentItem $item): float
-    {
-        $quantity = (float) $item->quantity;
-        $unitPrice = (float) $item->unit_price;
-        $discount = (float) ($item->discount ?? 0);
-
-        $lineSubtotal = ($quantity * $unitPrice) - $discount;
-        if ($lineSubtotal < 0) {
-            $lineSubtotal = 0;
-        }
-
-        return round($lineSubtotal, 2);
+        return $base.$this->modulo11($base);
     }
 
     private function resolveOrCreateInvoiceSequenceForUpdate(string $companyId): Sequence
@@ -144,7 +150,7 @@ class InvoiceService
             ->lockForUpdate()
             ->first();
 
-        if (!$company) {
+        if (! $company) {
             throw new RuntimeException("No existe la compania {$companyId} para crear la secuencia de facturas.");
         }
 
@@ -168,24 +174,6 @@ class InvoiceService
             'active' => true,
             'current_number' => 0,
         ]);
-    }
-
-    private function resolveNextInvoiceSequentialNumber(string $companyId, int $currentSequenceNumber): int
-    {
-        $maxDocumentNumber = Document::query()
-            ->where('company_id', $companyId)
-            ->where('type', 'invoice')
-            ->pluck('number')
-            ->reduce(function (int $max, mixed $number): int {
-                $numeric = $this->extractSequentialNumber((string) $number);
-                if ($numeric === null) {
-                    return $max;
-                }
-
-                return max($max, $numeric);
-            }, 0);
-
-        return max($currentSequenceNumber, (int) $maxDocumentNumber) + 1;
     }
 
     private function extractSequentialNumber(string $number): ?int

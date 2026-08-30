@@ -50,7 +50,7 @@ class RoleController extends Controller
 
     public function edit(mixed $id, UpdateRoleRequest $request, UpdateRoleAction $action)
     {
-        $role = Role::active()->where('idn_to_utf8',$id)->firstOrFail();
+        $role = Role::active()->where('is_system', false)->whereKey($id)->firstOrFail();
         $updatedRole = $action->execute($role, $request->validated());
 
         return ApiResponse::success('Rol actualizado con exito', $updatedRole);
@@ -58,7 +58,7 @@ class RoleController extends Controller
 
     public function softDelete(mixed $id)
     {
-        $role = Role::active()->where('id',$id)->firstOrFail();
+        $role = Role::active()->where('is_system', false)->whereKey($id)->firstOrFail();
 
         $role->updateOrFail(['active' => false]);
 
@@ -72,7 +72,7 @@ class RoleController extends Controller
             'permissions.*' => ['uuid', 'exists:permissions,id'],
         ]);
 
-        $role = Role::active()->where('id',$id)->firstOrFail();
+        $role = Role::active()->where('is_system', false)->whereKey($id)->firstOrFail();
 
         $updatedRole = $action->execute($role, $payload['permissions'] ?? []);
 

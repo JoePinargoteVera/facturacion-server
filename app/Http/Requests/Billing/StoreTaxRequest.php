@@ -21,4 +21,11 @@ class StoreTaxRequest extends FormRequest
             'active' => ['nullable', 'boolean'],
         ];
     }
+
+    protected function prepareForValidation(): void
+    {
+        $this->merge([
+            'company_id' => $this->user()?->company_id,
+        ]);
+    }
 }

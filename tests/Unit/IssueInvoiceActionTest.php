@@ -1,20 +1,22 @@
 <?php
 
 use App\Actions\IssueInvoiceAction;
+use App\Jobs\ProcessSriInvoice;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\Product;
-use App\Services\InvoiceService;
-use App\Services\SriService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
 
-it('decreases product stock when an invoice is issued', function () {
+beforeEach(fn () => Queue::fake());
+
+it('decreases product stock only once when an invoice is issued repeatedly', function () {
     $company = Company::create([
         'id' => (string) Str::uuid(),
         'name' => 'Empresa de prueba',
@@ -75,11 +77,9 @@ it('decreases product stock when an invoice is issued', function () {
         'subtotal' => 30,
     ]);
 
-    $sriService = Mockery::mock(SriService::class);
-    $sriService->shouldReceive('process')->andReturnUsing(fn ($document) => $document);
+    $action = app(IssueInvoiceAction::class);
 
-    $action = new IssueInvoiceAction(new InvoiceService(), $sriService);
-
+    $action->execute($document->fresh(['items.product']));
     $action->execute($document->fresh(['items.product']));
 
     $inventory = Inventory::query()->where('product_id', $product->id)->first();
@@ -87,5 +87,12 @@ it('decreases product stock when an invoice is issued', function () {
 
     expect($inventory?->stock)->toBe(7)
         ->and($movement?->type)->toBe('out')
-        ->and((float) $movement?->quantity)->toBe(3.0);
+        ->and((float) $movement?->quantity)->toBe(3.0)
+        ->and((float) $movement?->unit_cost)->toBe(0.0)
+        ->and(InventoryMovement::query()->where('reference_id', $document->id)->count())->toBe(1)
+        ->and($document->fresh()->inventory_applied_at)->not->toBeNull()
+        ->and($document->items()->first()?->cost_snapshot_at)->not->toBeNull();
+
+    Queue::assertPushed(ProcessSriInvoice::class, 1);
+    Queue::assertPushed(ProcessSriInvoice::class, fn (ProcessSriInvoice $job): bool => $job->afterCommit === true);
 });

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToCompany;
 use Database\Factories\InventoryMovementFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -11,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class InventoryMovement extends Model
 {
     /** @use HasFactory<InventoryMovementFactory> */
-    use HasFactory, HasUuids;
+    use BelongsToCompany, HasFactory, HasUuids;
 
     public $incrementing = false;
 
@@ -19,10 +20,17 @@ class InventoryMovement extends Model
 
     protected $fillable = [
         'id',
+        'company_id',
         'product_id',
         'warehouse_id',
         'type',
         'quantity',
+        'quantity_before',
+        'quantity_after',
+        'unit_cost',
+        'cost_total',
+        'cost_source',
+        'cost_is_estimated',
         'batch',
         'reason',
         'reference_id',
@@ -32,6 +40,11 @@ class InventoryMovement extends Model
 
     protected $casts = [
         'quantity' => 'decimal:2',
+        'quantity_before' => 'integer',
+        'quantity_after' => 'integer',
+        'unit_cost' => 'decimal:6',
+        'cost_total' => 'decimal:2',
+        'cost_is_estimated' => 'boolean',
         'movement_date' => 'datetime',
     ];
 
@@ -43,5 +56,10 @@ class InventoryMovement extends Model
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function tenantCompanyIdForCreation(): ?string
+    {
+        return Product::withoutGlobalScopes()->whereKey($this->product_id)->value('company_id');
     }
 }

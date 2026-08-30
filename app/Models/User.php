@@ -18,7 +18,7 @@ use Tymon\JWTAuth\Contracts\JWTSubject;
 class User extends Authenticatable implements JWTSubject
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, HasUuids, Notifiable, HasActive, Auditable, BelongsToCompany;
+    use Auditable, BelongsToCompany, HasActive, HasFactory, HasUuids, Notifiable;
 
     public $incrementing = false;
 
@@ -78,6 +78,7 @@ class User extends Authenticatable implements JWTSubject
             'sub' => $this->id,
         ];
     }
+
     public function roles()
     {
         return $this->belongsToMany(Role::class, 'user_roles');
@@ -103,7 +104,7 @@ class User extends Authenticatable implements JWTSubject
         return cache()->remember(
             "user_permissions_{$this->id}",
             60,
-            fn() => $this->permissions()
+            fn () => $this->permissions()
         )->contains($permission);
     }
 

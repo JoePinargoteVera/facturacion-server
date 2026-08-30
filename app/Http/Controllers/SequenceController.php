@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Sequences;
 use App\Http\Requests\StoreSequencesRequest;
 use App\Http\Requests\UpdateSequencesRequest;
+use App\Models\Sequences;
 
 class SequencesController extends Controller
 {

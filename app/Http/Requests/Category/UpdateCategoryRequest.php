@@ -22,7 +22,7 @@ class UpdateCategoryRequest extends FormRequest
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('categories', 'name')->ignore($id),
+                Rule::unique('categories', 'name')->where('company_id', $this->user()?->company_id)->ignore($id),
             ],
             'description' => ['sometimes', 'nullable', 'string', 'max:500'],
             'active' => ['sometimes', 'boolean'],

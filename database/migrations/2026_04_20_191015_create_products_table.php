@@ -21,7 +21,6 @@ return new class extends Migration
             $table->string('barcode')->nullable();
 
             $table->uuid('category_id')->nullable();
-            
 
             // $table->decimal('price', 12, 2)->nullable();
             // $table->decimal('cost', 12, 2)->nullable();
