@@ -22,12 +22,16 @@ class Tax extends Model
     protected $guarded = [];
 
     protected $fillable = [
+        'id',
+        'company_id',
         'name',
         'percentage',
         'sri_code',
+        'active',
     ];
 
     protected $casts = [
         'percentage' => 'decimal:2',
+        'active' => 'boolean',
     ];
 }

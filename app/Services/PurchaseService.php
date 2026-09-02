@@ -231,7 +231,12 @@ final readonly class PurchaseService
         $lines = [];
 
         foreach ($items as $index => $item) {
-            $quantity = BigDecimal::of((string) $item['quantity'])->toScale(4, RoundingMode::HalfUp);
+            $quantityValue = BigDecimal::of((string) $item['quantity']);
+            $integerQuantity = (int) (string) $quantityValue;
+            if (! $quantityValue->isEqualTo(BigDecimal::of($integerQuantity))) {
+                throw new RuntimeException('La cantidad de una línea de compra debe ser entera.');
+            }
+            $quantity = $quantityValue->toScale(4);
             $unitCost = BigDecimal::of((string) $item['unit_cost'])->toScale(6, RoundingMode::HalfUp);
             $discount = $this->money($item['discount'] ?? '0');
             $gross = $quantity->multipliedBy($unitCost)->toScale(2, RoundingMode::HalfUp);

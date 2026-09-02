@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\DigitalCertificate;
 use App\Models\Role;
 use App\Models\User;
+use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tymon\JWTAuth\Facades\JWTAuth;
@@ -89,4 +90,33 @@ it('requires authentication for setup endpoints and never trusts a requested com
         ->getJson("/api/setup/certificates?company_id={$companyB->id}")
         ->assertOk()
         ->assertJsonCount(0, 'data');
+});
+
+it('keeps the facturador role out of product creation and reports', function (): void {
+    $this->seed(RolesAndPermissionsSeeder::class);
+
+    $company = Company::factory()->create();
+    $user = User::factory()->for($company)->create();
+    $facturador = Role::query()->where('name', 'Facturador')->firstOrFail();
+    $user->roles()->attach($facturador->id);
+
+    $headers = [
+        'Authorization' => 'Bearer '.JWTAuth::fromUser($user),
+    ];
+
+    expect($facturador->permissions()->where('name', 'products.read')->exists())->toBeTrue()
+        ->and($facturador->permissions()->where('name', 'products.create')->exists())->toBeFalse()
+        ->and($facturador->permissions()->where('name', 'reports.view')->exists())->toBeFalse();
+
+    $this->withHeaders($headers)
+        ->getJson('/api/products')
+        ->assertOk();
+
+    $this->withHeaders($headers)
+        ->postJson('/api/products', [])
+        ->assertForbidden();
+
+    $this->withHeaders($headers)
+        ->getJson('/api/reports/analytics')
+        ->assertForbidden();
 });

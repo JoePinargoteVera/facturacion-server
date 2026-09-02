@@ -6,6 +6,7 @@ use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompanyInvitationController;
+use App\Http\Controllers\CustomerPortalController;
 use App\Http\Controllers\ExpenseAttachmentController;
 use App\Http\Controllers\ExpenseCatalogController;
 use App\Http\Controllers\ExpenseController;
@@ -16,6 +17,8 @@ use App\Http\Controllers\OutgoingPaymentController;
 use App\Http\Controllers\PartnerController;
 use App\Http\Controllers\PayableController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PaymentMethodController;
+use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseAttachmentController;
@@ -31,11 +34,29 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('auth')->group(function () {
     Route::post('register', [AuthController::class, 'register'])->middleware('throttle:3,1');
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+    Route::post('reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:5,1');
     Route::post('refresh', [AuthController::class, 'refresh'])->middleware('throttle:refresh');
     Route::get('invitations/{token}', [AuthController::class, 'invitation'])->middleware('throttle:20,1');
     Route::post('invitations/accept', [AuthController::class, 'acceptInvitation'])->middleware('throttle:5,1');
     Route::post('logout', [AuthController::class, 'logout'])->middleware(['jwt', 'tenant']);
     Route::get('me', [AuthController::class, 'me'])->middleware(['jwt', 'tenant']);
+    Route::put('profile', [AuthController::class, 'updateProfile'])->middleware(['jwt', 'tenant']);
+    Route::put('password', [AuthController::class, 'updatePassword'])->middleware(['jwt', 'tenant']);
+});
+
+Route::prefix('portal')->group(function () {
+    Route::post('access/request', [CustomerPortalController::class, 'requestAccess'])->middleware('throttle:5,1');
+    Route::post('access/verify', [CustomerPortalController::class, 'verifyAccess'])->middleware('throttle:10,1');
+    Route::post('consumer-final/verify', [CustomerPortalController::class, 'verifyFinalConsumer'])->middleware('throttle:20,1');
+    Route::post('consumer-final/ride', [CustomerPortalController::class, 'finalConsumerRide'])->middleware('throttle:20,1');
+    Route::post('consumer-final/xml', [CustomerPortalController::class, 'finalConsumerXml'])->middleware('throttle:20,1');
+
+    Route::middleware('customer.portal')->group(function () {
+        Route::get('documents', [CustomerPortalController::class, 'documents']);
+        Route::get('documents/{document}/ride', [CustomerPortalController::class, 'ride']);
+        Route::get('documents/{document}/xml', [CustomerPortalController::class, 'xml']);
+    });
 });
 
 Route::middleware(['jwt', 'tenant'])->group(function () {
@@ -59,6 +80,14 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
 
         Route::get('certificates', [BillingSetupController::class, 'listCertificates'])->middleware('admin');
         Route::post('certificates', [BillingSetupController::class, 'storeCertificate'])->middleware('admin');
+
+        Route::get('payment-methods', [PaymentMethodController::class, 'index']);
+        Route::post('payment-methods', [PaymentMethodController::class, 'store'])->middleware('permission:settings.update');
+        Route::put('payment-methods/{paymentMethod}', [PaymentMethodController::class, 'update'])->middleware('permission:settings.update');
+
+        Route::get('payment-terms', [PaymentTermController::class, 'index']);
+        Route::post('payment-terms', [PaymentTermController::class, 'store'])->middleware('permission:settings.update');
+        Route::put('payment-terms/{paymentTerm}', [PaymentTermController::class, 'update'])->middleware('permission:settings.update');
     });
 
     Route::prefix('partners')->group(function () {
@@ -95,10 +124,10 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
 
     Route::prefix('taxes')->group(function () {
         Route::get('/', [TaxController::class, 'index']);
-        Route::post('/', [TaxController::class, 'create']);
+        Route::post('/', [TaxController::class, 'create'])->middleware('permission:settings.update');
         Route::get('/{id}', [TaxController::class, 'show']);
-        Route::put('/{id}', [TaxController::class, 'edit']);
-        Route::delete('/{id}', [TaxController::class, 'softDelete']);
+        Route::put('/{id}', [TaxController::class, 'edit'])->middleware('permission:settings.update');
+        Route::delete('/{id}', [TaxController::class, 'softDelete'])->middleware('permission:settings.update');
     });
 
     Route::prefix('logs')->group(function () {
@@ -115,6 +144,7 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
         Route::get('{document}/sri-status', [InvoiceWorkflowController::class, 'sriStatus'])->middleware('permission:documents.read');
         Route::put('{document}', [InvoiceWorkflowController::class, 'update'])->middleware('permission:documents.update');
         Route::get('{document}/xml', [InvoiceWorkflowController::class, 'xml'])->middleware('permission:documents.read');
+        Route::post('{document}/send-email', [InvoiceWorkflowController::class, 'sendEmail'])->middleware('permission:documents.send');
         Route::post('{document}/issue', [InvoiceWorkflowController::class, 'issue'])
             ->middleware(['permission:documents.issue', 'idempotency'])
             ->name('invoices.issue');
@@ -144,7 +174,9 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
     });
 
     Route::prefix('warehouses')->group(function () {
-        Route::get('/', [WarehouseController::class, 'index'])->middleware('permission:inventory.read|purchases.read');
+        Route::get('/', [WarehouseController::class, 'index'])->middleware('permission:inventory.read|purchases.read|settings.read');
+        Route::post('/', [WarehouseController::class, 'store'])->middleware('permission:settings.update');
+        Route::put('{warehouse}', [WarehouseController::class, 'update'])->middleware('permission:settings.update');
     });
 
     Route::get('inventory', [InventoryController::class, 'index'])->middleware('permission:inventory.read');

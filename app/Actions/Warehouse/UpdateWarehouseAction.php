@@ -3,18 +3,13 @@
 namespace App\Actions\Warehouse;
 
 use App\Models\Warehouse;
-use Illuminate\Database\Eloquent\Model;
 
-class UpdateWarehouseAction
+final class UpdateWarehouseAction
 {
-    public function execute(Warehouse $warehouse, array $data): Model
+    public function execute(Warehouse $warehouse, array $data): Warehouse
     {
-        $warehouse->update([
-            'name' => $data['name'] ?? $warehouse->name,
-            'location' => $data['location'] ?? $warehouse->location,
-            'active' => $data['active'] ?? $warehouse->active,
-        ]);
+        $warehouse->fill($data)->save();
 
-        return $warehouse;
+        return $warehouse->refresh();
     }
 }

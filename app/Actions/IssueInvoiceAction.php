@@ -2,9 +2,11 @@
 
 namespace App\Actions;
 
+use App\Domain\Billing\CreditSalesPolicy;
 use App\Domain\Billing\DocumentStateException;
 use App\Domain\Billing\DocumentStateMachine;
 use App\Domain\Billing\DocumentStatus;
+use App\Domain\Billing\FinalConsumerInvoicePolicy;
 use App\Domain\Billing\SriPipelineState;
 use App\Jobs\ProcessSriInvoice;
 use App\Models\Document;
@@ -24,6 +26,8 @@ class IssueInvoiceAction
         private InvoiceSnapshotService $snapshotService,
         private InventoryCostingService $costingService,
         private ReceivableService $receivableService,
+        private FinalConsumerInvoicePolicy $finalConsumerPolicy,
+        private CreditSalesPolicy $creditSalesPolicy,
     ) {}
 
     public function execute(Document $doc): Document
@@ -39,7 +43,7 @@ class IssueInvoiceAction
                 throw new RuntimeException('No existe el documento a emitir.');
             }
 
-            $document->load(['company', 'partner', 'items.tax', 'items.product']);
+            $document->load(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product']);
 
             if ($document->type !== 'invoice') {
                 throw new RuntimeException('Solo se pueden emitir documentos de tipo invoice.');
@@ -63,6 +67,9 @@ class IssueInvoiceAction
                 $this->invoiceService->calculateTotals($document);
                 $document->refresh()->load(['company', 'partner', 'items.tax', 'items.product']);
             }
+
+            $this->finalConsumerPolicy->assertIssuable($document);
+            $this->creditSalesPolicy->assertIssuable($document);
 
             $requiresNumbering = $status === DocumentStatus::Draft
                 || str_starts_with((string) $document->number, 'DRAFT-')
@@ -90,6 +97,12 @@ class IssueInvoiceAction
             }
 
             $document->sri_status = 'processing';
+
+            if (! $this->creditSalesPolicy->isCredit($document)) {
+                $document->paid_amount = $document->total;
+                $document->balance = '0.00';
+                $document->payment_status = 'paid';
+            }
 
             if ($document->issued_snapshot === null) {
                 $document->issued_snapshot = $this->snapshotService->capture($document);
@@ -145,14 +158,14 @@ class IssueInvoiceAction
                 )->afterCommit();
             }
 
-            return $document->fresh(['company', 'partner', 'items.tax', 'items.product', 'receivables']);
+            return $document->fresh(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product', 'receivables']);
         });
 
         if ($document->sri_status === 'authorized' || $document->status === 'authorized') {
             return $document;
         }
 
-        return $document->fresh(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
+        return $document->fresh(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
     }
 
     private function applyInventoryMovements(Document $document): void

@@ -30,7 +30,8 @@ class ProcessSriInvoice implements ShouldBeUniqueUntilProcessing, ShouldQueue
      */
     public function __construct(public string $companyId, public string $documentId)
     {
-        $this->onQueue('sri');
+        $queue = trim((string) config('services.sri.queue', 'default'));
+        $this->onQueue($queue !== '' ? $queue : 'default');
         $this->afterCommit();
     }
 

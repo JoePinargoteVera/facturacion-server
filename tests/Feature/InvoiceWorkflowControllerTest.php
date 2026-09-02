@@ -9,6 +9,8 @@ use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\IdempotencyKey;
 use App\Models\Partner;
+use App\Models\PaymentMethod;
+use App\Models\PaymentTerm;
 use App\Models\Permission;
 use App\Models\Product;
 use App\Models\Role;
@@ -482,6 +484,7 @@ it('expone un preview decimal autoritativo para impuestos incluidos y excluidos'
         'currency' => 'USD',
         'items' => [
             [
+                'product_id' => $context['product']->id,
                 'tax_id' => $context['tax']->id,
                 'description' => 'IVA excluido',
                 'quantity' => '2',
@@ -490,6 +493,7 @@ it('expone un preview decimal autoritativo para impuestos incluidos y excluidos'
                 'tax_included' => false,
             ],
             [
+                'product_id' => $context['product']->id,
                 'tax_id' => $tax15->id,
                 'description' => 'IVA incluido',
                 'quantity' => '2',
@@ -498,6 +502,7 @@ it('expone un preview decimal autoritativo para impuestos incluidos y excluidos'
                 'tax_included' => true,
             ],
             [
+                'product_id' => $context['product']->id,
                 'tax_id' => null,
                 'description' => 'Tarifa cero',
                 'quantity' => '3.333',
@@ -527,6 +532,7 @@ it('impide usar impuestos de otra empresa en el preview', function (): void {
     $response = $this->withHeaders($headers)->postJson('/api/invoices/preview', [
         'currency' => 'USD',
         'items' => [[
+            'product_id' => $context['product']->id,
             'tax_id' => $otherContext['tax']->id,
             'description' => 'Impuesto ajeno',
             'quantity' => '1',
@@ -579,11 +585,42 @@ it('persiste exactamente los snapshots obtenidos por el motor decimal', function
     $document = Document::query()->findOrFail($response->json('data.id'));
     $xml = app(SriService::class)->generateXml($document);
 
-    expect($xml)->toContain('<cantidad>2.000000</cantidad>')
+    expect($xml)->toContain('<factura id="comprobante" version="1.1.0">')
+        ->and($xml)->toContain('<cantidad>2.000000</cantidad>')
         ->and($xml)->toContain('<precioUnitario>10.000000</precioUnitario>')
         ->and($xml)->toContain('<totalSinImpuestos>20.00</totalSinImpuestos>')
         ->and($xml)->toContain('<valor>2.40</valor>')
         ->and($xml)->toContain('<importeTotal>22.40</importeTotal>');
+});
+
+it('declara factura 1.1.0 cuando el precio sin IVA requiere seis decimales', function (): void {
+    $context = buildInvoiceContext();
+    $context['tax']->forceFill(['percentage' => 15, 'sri_code' => '4'])->save();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'partner_id' => $context['partner']->id,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => $context['tax']->id,
+            'description' => 'Precio comercial con IVA incluido',
+            'quantity' => '3',
+            'unit_price' => '2.00',
+            'discount' => '0',
+            'tax_included' => true,
+        ]],
+    ])->assertCreated();
+
+    $document = Document::query()->findOrFail($response->json('data.id'));
+    $xml = app(SriService::class)->generateXml($document);
+
+    expect($xml)->toContain('<factura id="comprobante" version="1.1.0">')
+        ->and($xml)->toContain('<precioUnitario>1.739130</precioUnitario>')
+        ->and($xml)->toContain('<precioTotalSinImpuesto>5.22</precioTotalSinImpuesto>')
+        ->and($xml)->toContain('<valor>0.78</valor>')
+        ->and($xml)->toContain('<importeTotal>6.00</importeTotal>');
 });
 
 it('rechaza totales manipulados y descuentos superiores al importe bruto', function (): void {
@@ -594,6 +631,7 @@ it('rechaza totales manipulados y descuentos superiores al importe bruto', funct
         'currency' => 'USD',
         'total' => '0.01',
         'items' => [[
+            'product_id' => $context['product']->id,
             'description' => 'Manipulada',
             'quantity' => '1',
             'unit_price' => '10',
@@ -607,6 +645,7 @@ it('rechaza totales manipulados y descuentos superiores al importe bruto', funct
     $this->withHeaders($headers)->postJson('/api/invoices/preview', [
         'currency' => 'USD',
         'items' => [[
+            'product_id' => $context['product']->id,
             'description' => 'Descuento invalido',
             'quantity' => '1',
             'unit_price' => '10',
@@ -706,6 +745,7 @@ it('sella la factura emitida y genera el xml desde el snapshot inmutable', funct
         'partner_id' => $context['partner']->id,
         'currency' => 'USD',
         'items' => [[
+            'product_id' => $context['product']->id,
             'description' => 'Intento de mutacion',
             'quantity' => '1',
             'unit_price' => '1',
@@ -724,6 +764,7 @@ it('anula un borrador con motivo y bloquea nuevas transiciones', function (): vo
         'currency' => 'USD',
         'issue_now' => false,
         'items' => [[
+            'product_id' => $context['product']->id,
             'description' => 'Borrador anulable',
             'quantity' => '1',
             'unit_price' => '10',
@@ -788,6 +829,7 @@ it('reproduce la primera respuesta para la misma clave y payload', function (): 
         'items' => $payload['items'],
         'issue_now' => false,
         'currency' => 'USD',
+        'payment_method_id' => $context['paymentMethod']->id,
         'partner_id' => $context['partner']->id,
     ];
 
@@ -930,6 +972,162 @@ it('reserva secuenciales consecutivos y rechaza dos secuencias activas', functio
     ]))->toThrow(QueryException::class);
 });
 
+it('cubre el flujo de consumidor final hasta el XML y bloquea su anulacion tras emitir', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices', [
+        'is_final_consumer' => true,
+        'partner_id' => null,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'sale_condition' => 'cash',
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => null,
+            'description' => 'Venta consumidor final',
+            'quantity' => '1',
+            'unit_price' => '50.00',
+            'discount' => '0',
+        ]],
+    ]);
+
+    $response->assertCreated()
+        ->assertJsonPath('data.is_final_consumer', true)
+        ->assertJsonPath('data.partner_id', null)
+        ->assertJsonPath('data.total', 50);
+
+    $documentId = (string) $response->json('data.id');
+    $issueHeaders = [...$headers, 'Idempotency-Key' => (string) Str::uuid()];
+    $this->withHeaders($issueHeaders)
+        ->postJson("/api/invoices/{$documentId}/issue")
+        ->assertStatus(202)
+        ->assertJsonPath('data.payment_status', 'paid')
+        ->assertJsonPath('data.balance', 0);
+
+    $xml = $this->withHeaders($headers)->get("/api/invoices/{$documentId}/xml");
+    $xml->assertOk();
+    expect($xml->getContent())
+        ->toContain('<tipoIdentificacionComprador>07</tipoIdentificacionComprador>')
+        ->toContain('<razonSocialComprador>CONSUMIDOR FINAL</razonSocialComprador>')
+        ->toContain('<identificacionComprador>9999999999999</identificacionComprador>');
+
+    $cancelHeaders = [...$headers, 'Idempotency-Key' => (string) Str::uuid()];
+    $this->withHeaders($cancelHeaders)->postJson("/api/invoices/{$documentId}/cancel", [
+        'reason' => 'Solicitud de anulacion posterior.',
+    ])->assertStatus(409)
+        ->assertJsonPath('message', 'Una factura de consumidor final emitida o transmitida al SRI no puede anularse ni modificarse con nota de crédito.');
+});
+
+it('usa la forma de pago configurada y exige habilitar el credito en la empresa', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload = invoiceRequestPayload($context, 'Venta por transferencia');
+
+    $created = $this->withHeaders($headers)->postJson('/api/invoices', $payload)->assertCreated();
+    $xml = $this->withHeaders($headers)->get('/api/invoices/'.$created->json('data.id').'/xml');
+    $xml->assertOk();
+    expect($xml->getContent())->toContain('<formaPago>20</formaPago>');
+
+    $creditPayload = $payload;
+    $creditPayload['sale_condition'] = 'credit';
+    $creditPayload['payment_term_id'] = $context['paymentTerm']->id;
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $this->withHeaders($headers)->postJson('/api/invoices', $creditPayload)
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'La empresa no permite ventas a credito. Un administrador puede habilitarlas en Configuracion.');
+
+    $context['company']->update(['allow_credit_sales' => true]);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $creditPayload['issue_now'] = true;
+    $credit = $this->withHeaders($headers)->postJson('/api/invoices', $creditPayload)
+        ->assertAccepted()
+        ->assertJsonPath('data.sale_condition', 'credit')
+        ->assertJsonPath('data.payment_terms_days', 30)
+        ->assertJsonPath('data.payment_status', 'unpaid')
+        ->assertJsonPath('data.balance', 11.2)
+        ->assertJsonCount(1, 'data.receivables');
+
+    $creditXml = $this->withHeaders($headers)->get('/api/invoices/'.$credit->json('data.id').'/xml');
+    expect($creditXml->getContent())
+        ->toContain('<plazo>30</plazo>')
+        ->toContain('<unidadTiempo>dias</unidadTiempo>');
+});
+
+it('emite por defecto una venta al contado como pagada y sin cartera', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $payload = invoiceRequestPayload($context, 'Venta al contado');
+    $payload['issue_now'] = true;
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices', $payload)
+        ->assertAccepted()
+        ->assertJsonPath('data.sale_condition', 'cash')
+        ->assertJsonPath('data.payment_status', 'paid')
+        ->assertJsonPath('data.paid_amount', 11.2)
+        ->assertJsonPath('data.balance', 0)
+        ->assertJsonCount(0, 'data.receivables');
+
+    expect(Document::query()->findOrFail($response->json('data.id'))->receivables()->exists())->toBeFalse();
+});
+
+it('rechaza lineas manuales sin un producto registrado', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload = invoiceRequestPayload($context, 'Linea sin producto');
+    $payload['items'][0]['product_id'] = null;
+
+    $response = $this->withHeaders($headers)->postJson('/api/invoices', $payload)
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Error de validacion');
+
+    expect($response->json('error')['items.0.product_id'] ?? null)->toBeArray();
+});
+
+it('rechaza consumidor final sobre USD 50, con credito o con cliente identificado', function (): void {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $base = [
+        'is_final_consumer' => true,
+        'partner_id' => null,
+        'currency' => 'USD',
+        'issue_now' => false,
+        'sale_condition' => 'cash',
+        'items' => [[
+            'product_id' => $context['product']->id,
+            'tax_id' => null,
+            'description' => 'Venta consumidor final',
+            'quantity' => '1',
+            'unit_price' => '50.01',
+            'discount' => '0',
+        ]],
+    ];
+
+    $this->withHeaders($headers)->postJson('/api/invoices', $base)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'El total para consumidor final no puede superar USD 50,00. Identifica al cliente para continuar.');
+
+    $creditHeaders = [...$headers, 'Idempotency-Key' => (string) Str::uuid()];
+    $creditPayload = $base;
+    $creditPayload['items'][0]['unit_price'] = '20.00';
+    $creditPayload['sale_condition'] = 'credit';
+    $creditPayload['payment_term_id'] = $context['paymentTerm']->id;
+    $this->withHeaders($creditHeaders)->postJson('/api/invoices', $creditPayload)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'La venta a consumidor final debe registrarse al contado.');
+
+    $partnerHeaders = [...$headers, 'Idempotency-Key' => (string) Str::uuid()];
+    $partnerPayload = $base;
+    $partnerPayload['items'][0]['unit_price'] = '20.00';
+    $partnerPayload['partner_id'] = $context['partner']->id;
+    $partnerResponse = $this->withHeaders($partnerHeaders)->postJson('/api/invoices', $partnerPayload)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Error de validacion');
+    expect(data_get($partnerResponse->json(), 'error.partner_id'))->toBeArray();
+});
+
 function buildInvoiceContext(): array
 {
     $ruc = '179'.str_pad((string) random_int(0, 9999999999), 10, '0', STR_PAD_LEFT);
@@ -976,7 +1174,23 @@ function buildInvoiceContext(): array
         'active' => true,
     ]);
 
-    return compact('company', 'partner', 'tax', 'product');
+    $paymentMethod = PaymentMethod::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $company->id,
+        'name' => 'Transferencia',
+        'sri_code' => '20',
+        'active' => true,
+    ]);
+
+    $paymentTerm = PaymentTerm::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $company->id,
+        'name' => 'Credito 30 dias',
+        'days' => 30,
+        'active' => true,
+    ]);
+
+    return compact('company', 'partner', 'tax', 'product', 'paymentMethod', 'paymentTerm');
 }
 
 function invoiceRequestPayload(array $context, string $description = 'Servicio idempotente'): array
@@ -985,6 +1199,7 @@ function invoiceRequestPayload(array $context, string $description = 'Servicio i
         'partner_id' => $context['partner']->id,
         'currency' => 'USD',
         'issue_now' => false,
+        'payment_method_id' => $context['paymentMethod']->id,
         'items' => [[
             'product_id' => $context['product']->id,
             'tax_id' => $context['tax']->id,

@@ -39,8 +39,7 @@ class TaxController extends Controller
 
     public function edit(mixed $id, UpdateTaxRequest $request, UpdateTaxAction $action)
     {
-        $tax = Tax::active()->where('id', $id)
-            ->firstOrFail();
+        $tax = Tax::query()->whereKey($id)->firstOrFail();
 
         $updatedTax = $action->execute($tax, $request->validated());
 

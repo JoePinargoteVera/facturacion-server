@@ -40,7 +40,7 @@ final class StorePurchaseRequest extends FormRequest
             'items.*.tax_id' => ['nullable', 'uuid', Rule::exists('taxes', 'id')->where('company_id', $companyId)],
             'items.*.warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $companyId)],
             'items.*.description' => ['required', 'string', 'max:255'],
-            'items.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999999999'],
             'items.*.unit_cost' => ['required', 'numeric', 'decimal:0,6', 'gte:0', 'max:999999999999.999999'],
             'items.*.discount' => ['sometimes', 'numeric', 'decimal:0,2', 'gte:0', 'max:999999999999.99'],
         ];
@@ -52,5 +52,13 @@ final class StorePurchaseRequest extends FormRequest
             'number' => is_string($this->input('number')) ? trim($this->input('number')) : $this->input('number'),
             'currency' => strtoupper((string) $this->input('currency', 'USD')),
         ]);
+    }
+
+    public function messages(): array
+    {
+        return [
+            'items.*.quantity.integer' => 'La cantidad de cada línea debe ser un número entero.',
+            'items.*.unit_cost.decimal' => 'El costo admite hasta 6 decimales.',
+        ];
     }
 }

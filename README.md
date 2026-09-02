@@ -30,6 +30,7 @@ Configura estas variables en `.env`:
 
 - `SRI_WSDL_RECEPCION`
 - `SRI_WSDL_AUTORIZACION`
+- `SRI_QUEUE` (default `default`; usa `sri` solo si ejecutas un worker dedicado)
 - `SRI_EMISSION_TYPE` (default `1`)
 - `SRI_OBLIGADO_CONTABILIDAD` (default `NO`)
 - `SRI_DEFAULT_PAYMENT_CODE` (default `01`)
@@ -50,12 +51,27 @@ Configura estas variables en `.env`:
 - `XML_SIGNER_FULL_CHAIN` (default `true`)
 - `XML_SIGNER_REQUEST_CRYPTO_ENABLED` (default `false`)
 - `XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64` (llave AES Base64 para cifrar `signerMaterial`)
+- `FRONTEND_URL` (URL pública de Angular; se usa en recuperación y validación del portal)
+- `CUSTOMER_PORTAL_SESSION_MINUTES` (default `480`)
+- `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS` y `MAIL_FROM_NAME`
 
 Luego:
 
 ```bash
 php artisan config:clear
 php artisan migrate
+```
+
+Para procesar facturas con la configuracion por defecto:
+
+```bash
+php artisan queue:work database --tries=5 --timeout=90
+```
+
+Si configuras `SRI_QUEUE=sri`, el worker debe escuchar esa cola explicitamente:
+
+```bash
+php artisan queue:work database --queue=default,sri --tries=5 --timeout=90
 ```
 
 Si activas `XML_SIGNER_REQUEST_CRYPTO_ENABLED=true`, debes configurar la misma llave AES en el microservicio:
@@ -99,6 +115,16 @@ Base: `/api/invoices`
 - `GET /api/invoices/{document}` consulta estado, respuesta SRI y logs.
 - `GET /api/invoices/{document}/xml` devuelve XML generado.
 - `GET /api/invoices/{document}/xml?signed=1` devuelve XML firmado.
+- `POST /api/invoices/{document}/send-email` reenvía una factura autorizada con RIDE PDF y XML autorizado.
+
+### Correo, recuperación y portal de clientes
+
+El worker de cola también procesa el envío automático posterior a la autorización SRI y los enlaces de validación. En producción no uses `MAIL_MAILER=log`: configura un proveedor SMTP o transaccional real y mantén activo `php artisan queue:work`.
+
+- La recuperación de contraseña usa un enlace de un solo uso que vence en 60 minutos.
+- El portal valida cédula/RUC y correo mediante otro enlace de 60 minutos; la sesión temporal dura 8 horas por defecto.
+- Consumidor final se consulta únicamente con la clave de acceso de 49 dígitos.
+- RIDE y XML solo se exponen si el documento está autorizado.
 
 ### Flujo minimo recomendado
 

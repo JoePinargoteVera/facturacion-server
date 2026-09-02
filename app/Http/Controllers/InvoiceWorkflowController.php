@@ -15,6 +15,7 @@ use App\Http\Resources\InvoicePreviewResource;
 use App\Models\Document;
 use App\Models\User;
 use App\Services\InvoiceCalculationService;
+use App\Services\InvoiceDeliveryService;
 use App\Services\SriService;
 use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
@@ -47,7 +48,7 @@ class InvoiceWorkflowController extends Controller
     {
         $query = Document::query()
             ->where('type', 'invoice')
-            ->with(['partner:id,name,identification', 'company:id,name', 'items', 'receivables'])
+            ->with(['partner:id,name,identification', 'company:id,name', 'paymentMethod:id,name,sri_code', 'paymentTerm:id,name,days,active', 'items', 'receivables'])
             ->orderByDesc('issue_date')
             ->orderByDesc('created_at');
 
@@ -89,7 +90,7 @@ class InvoiceWorkflowController extends Controller
             if ($issueNow) {
                 $document = $issueInvoiceAction->execute($document);
             } else {
-                $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
+                $document->load(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
             }
 
             return response()->json([
@@ -184,7 +185,7 @@ class InvoiceWorkflowController extends Controller
     public function show(Document $document): JsonResponse
     {
         $this->ensureDocumentBelongsToUserCompany($document, request()->user());
-        $document->load(['company', 'partner', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
+        $document->load(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
 
         return response()->json([
             'data' => SerializedData::serializeDocument($document),
@@ -226,6 +227,34 @@ class InvoiceWorkflowController extends Controller
         return response($xml, 200, [
             'Content-Type' => 'application/xml; charset=UTF-8',
         ]);
+    }
+
+    public function sendEmail(
+        Request $request,
+        Document $document,
+        InvoiceDeliveryService $deliveryService,
+    ): JsonResponse {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
+        $data = $request->validate(['email' => ['nullable', 'email', 'max:255']]);
+
+        try {
+            $delivery = $deliveryService->queueManual(
+                $document,
+                $data['email'] ?? null,
+                $request->user(),
+            );
+
+            return response()->json([
+                'message' => 'El correo fue agregado a la cola de envío.',
+                'data' => [
+                    'id' => $delivery->id,
+                    'recipient' => $delivery->recipient,
+                    'status' => $delivery->status,
+                ],
+            ], 202);
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
     }
 
     private function ensureDocumentBelongsToUserCompany(Document $document, ?User $user): void

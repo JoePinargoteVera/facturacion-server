@@ -27,12 +27,19 @@ final class ReturnPurchaseRequest extends FormRequest
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
             'items' => ['required', 'array', 'min:1', 'max:200'],
             'items.*.purchase_item_id' => ['required', 'uuid', 'distinct'],
-            'items.*.quantity' => ['required', 'numeric', 'decimal:0,4', 'gt:0', 'max:999999999'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999999999'],
         ];
     }
 
     protected function prepareForValidation(): void
     {
         $this->merge(['number' => trim((string) $this->input('number'))]);
+    }
+
+    public function messages(): array
+    {
+        return [
+            'items.*.quantity.integer' => 'La cantidad a devolver debe ser un número entero.',
+        ];
     }
 }

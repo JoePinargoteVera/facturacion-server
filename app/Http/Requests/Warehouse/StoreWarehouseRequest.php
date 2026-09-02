@@ -4,8 +4,9 @@ namespace App\Http\Requests\Warehouse;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
-class StoreWarehouseRequest extends FormRequest
+final class StoreWarehouseRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
@@ -22,17 +23,23 @@ class StoreWarehouseRequest extends FormRequest
      */
     public function rules(): array
     {
+        $companyId = (string) $this->user()?->company_id;
+
         return [
-            'name' => 'required|string|max:255',
-            'location' => 'nullable|string|max:255',
-            'active' => 'boolean|default:true',
+            'name' => [
+                'required', 'string', 'max:255',
+                Rule::unique('warehouses')->where('company_id', $companyId),
+            ],
+            'location' => ['nullable', 'string', 'max:255'],
+            'active' => ['sometimes', 'boolean'],
         ];
     }
 
     public function messages(): array
     {
         return [
-            'name.required' => 'El nombre del almacén es requerido.',
+            'name.required' => 'El nombre de la bodega es obligatorio.',
+            'name.unique' => 'Ya existe una bodega con este nombre.',
             'name.max' => 'El nombre no puede exceder 255 caracteres.',
         ];
     }

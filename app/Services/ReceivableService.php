@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Billing\CreditSalesPolicy;
 use App\Models\Document;
 use App\Models\Receivable;
 use Brick\Math\BigDecimal;
@@ -16,7 +17,12 @@ final class ReceivableService
 {
     public function createForInvoice(Document $document): void
     {
-        if ($document->type !== 'invoice' || $document->partner_id === null || $document->receivables()->exists()) {
+        if (
+            $document->type !== 'invoice'
+            || $document->sale_condition !== CreditSalesPolicy::CREDIT
+            || $document->partner_id === null
+            || $document->receivables()->exists()
+        ) {
             return;
         }
 

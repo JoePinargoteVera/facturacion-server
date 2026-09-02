@@ -6,6 +6,7 @@ namespace App\Actions;
 
 use App\Domain\Billing\DocumentStateMachine;
 use App\Domain\Billing\DocumentStatus;
+use App\Domain\Billing\FinalConsumerInvoicePolicy;
 use App\Models\Document;
 use App\Services\InventoryCostingService;
 use App\Services\ReceivableService;
@@ -17,6 +18,7 @@ final readonly class CancelInvoiceAction
         private DocumentStateMachine $stateMachine,
         private InventoryCostingService $costingService,
         private ReceivableService $receivableService,
+        private FinalConsumerInvoicePolicy $finalConsumerPolicy,
     ) {}
 
     public function execute(Document $document, string $reason, ?string $actorId): Document
@@ -24,6 +26,7 @@ final readonly class CancelInvoiceAction
         return DB::transaction(function () use ($document, $reason, $actorId): Document {
             $locked = Document::query()->whereKey($document->getKey())->lockForUpdate()->firstOrFail();
             $previousStatus = $this->stateMachine->statusOf($locked);
+            $this->finalConsumerPolicy->assertCancellable($locked);
 
             if ($locked->receivables()->exists()) {
                 $this->receivableService->cancelForDocument($locked);

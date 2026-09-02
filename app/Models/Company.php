@@ -27,9 +27,12 @@ class Company extends Model
         'phone',
         'address',
         'environment',
+        'allow_credit_sales',
     ];
 
     protected $guarded = [];
+
+    protected $casts = ['allow_credit_sales' => 'boolean'];
 
     public function documents(): HasMany
     {
@@ -54,5 +57,15 @@ class Company extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class);
+    }
+
+    public function paymentMethods(): HasMany
+    {
+        return $this->hasMany(PaymentMethod::class);
+    }
+
+    public function paymentTerms(): HasMany
+    {
+        return $this->hasMany(PaymentTerm::class);
     }
 }

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Company;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateCompanyRequest extends FormRequest
 {
@@ -25,11 +26,18 @@ class UpdateCompanyRequest extends FormRequest
         return [
             'name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'trade_name' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'ruc' => ['sometimes', 'nullable', 'string', 'size:13', 'unique:companies,ruc'],
+            'ruc' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'size:13',
+                Rule::unique('companies', 'ruc')->ignore($this->route('id')),
+            ],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
             'address' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'environment' => ['sometimes', 'nullable', 'in:test,prod'],
+            'allow_credit_sales' => ['sometimes', 'boolean'],
         ];
     }
 }

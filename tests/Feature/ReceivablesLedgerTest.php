@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\Document;
 use App\Models\Partner;
 use App\Models\Payment;
+use App\Models\PaymentTerm;
 use App\Models\Permission;
 use App\Models\Product;
 use App\Models\Receivable;
@@ -221,6 +222,7 @@ function receivablesContext(): array
         'email' => Str::lower(Str::random(8)).'@example.test',
         'address' => 'Quito',
         'environment' => 'test',
+        'allow_credit_sales' => true,
         'active' => true,
     ]);
     $partner = Partner::query()->create([
@@ -255,7 +257,14 @@ function receivablesContext(): array
         'active' => true,
     ]);
 
-    return compact('company', 'partner', 'tax', 'product');
+    $paymentTerm = PaymentTerm::query()->create([
+        'company_id' => $company->id,
+        'name' => 'Credito 90 dias',
+        'days' => 90,
+        'active' => true,
+    ]);
+
+    return compact('company', 'partner', 'tax', 'product', 'paymentTerm');
 }
 
 function receivablesHeaders(string $companyId): array
@@ -291,7 +300,8 @@ function phaseThreeInvoicePayload(array $context, array $overrides = []): array
         'currency' => 'USD',
         'issue_date' => '2026-08-20',
         'issue_now' => true,
-        'payment_terms_days' => 0,
+        'sale_condition' => 'credit',
+        'payment_term_id' => $context['paymentTerm']->id,
         'items' => [[
             'product_id' => $context['product']->id,
             'tax_id' => $context['tax']->id,

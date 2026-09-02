@@ -220,6 +220,34 @@ it('rechaza un proveedor inactivo aunque conserve el rol de proveedor', function
         ->assertUnprocessable();
 });
 
+it('acepta costos decimales y rechaza cantidades fraccionarias en compras', function (): void {
+    $context = procurementContext();
+    $supplier = procurementSupplier($context['company']->id);
+    $headers = procurementHeaders($context['company']->id);
+    $payload = purchasePayload($context, $supplier);
+    $payload['items'][0]['quantity'] = 2;
+    $payload['items'][0]['unit_cost'] = '1.234567';
+    $payload['items'][0]['discount'] = '0.00';
+
+    $this->withHeaders($headers)
+        ->postJson('/api/purchases', $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.total', 2.84);
+
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload['number'] = 'FAC-FRACCIONARIA';
+    $payload['items'][0]['quantity'] = '1.5';
+
+    $response = $this->withHeaders($headers)
+        ->postJson('/api/purchases', $payload)
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Error de validacion');
+
+    expect($response->json('error')['items.0.quantity'] ?? null)->toContain(
+        'La cantidad de cada línea debe ser un número entero.',
+    );
+});
+
 function procurementContext(): array
 {
     $company = Company::query()->create([

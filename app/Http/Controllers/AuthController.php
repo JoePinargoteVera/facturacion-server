@@ -10,11 +10,14 @@ use App\Services\Auth\CompanyInvitationService;
 use App\Services\Auth\InvitationException;
 use App\Services\Auth\RefreshTokenException;
 use App\Services\Auth\RefreshTokenService;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Tymon\JWTAuth\Exceptions\JWTException;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
@@ -109,6 +112,100 @@ class AuthController extends Controller
         return response()->json([
             'data' => $this->serializeAuthUser($user),
         ]);
+    }
+
+    public function updateProfile(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+        ]);
+
+        $user->forceFill([
+            'name' => trim($data['name']),
+            'email' => Str::lower($data['email']),
+        ])->save();
+        $user->loadMissing('roles.permissions');
+
+        return response()->json([
+            'message' => 'Perfil actualizado correctamente.',
+            'data' => $this->serializeAuthUser($user),
+        ]);
+    }
+
+    public function updatePassword(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $data = $request->validate([
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        if (! Hash::check($data['current_password'], $user->password)) {
+            return response()->json([
+                'message' => 'La contrasena actual no es correcta.',
+                'errors' => ['current_password' => ['La contrasena actual no es correcta.']],
+            ], 422);
+        }
+
+        $user->forceFill([
+            'password' => $data['password'],
+            'remember_token' => Str::random(60),
+        ])->save();
+        $this->refreshTokens->revokeAllForUser((string) $user->id);
+
+        return response()->json([
+            'message' => 'Contrasena actualizada. Inicia sesion nuevamente.',
+        ]);
+    }
+
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate(['email' => ['required', 'email']]);
+
+        Password::broker()->sendResetLink(['email' => Str::lower($data['email'])]);
+
+        return response()->json([
+            'message' => 'Si el correo esta registrado, recibiras un enlace valido durante 60 minutos.',
+        ], 202);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'password_confirmation' => ['required', 'string'],
+        ]);
+
+        $status = Password::broker()->reset(
+            [
+                'email' => Str::lower($data['email']),
+                'password' => $data['password'],
+                'password_confirmation' => $data['password_confirmation'],
+                'token' => $data['token'],
+            ],
+            function (User $user, string $password): void {
+                $user->forceFill([
+                    'password' => $password,
+                    'remember_token' => Str::random(60),
+                ])->save();
+                $this->refreshTokens->revokeAllForUser((string) $user->id);
+                event(new PasswordReset($user));
+            },
+        );
+
+        if ($status !== Password::PASSWORD_RESET) {
+            return response()->json([
+                'message' => 'El enlace no es valido o ya expiro. Solicita uno nuevo.',
+            ], 422);
+        }
+
+        return response()->json(['message' => 'Contrasena restablecida correctamente.']);
     }
 
     public function logout(Request $request): JsonResponse

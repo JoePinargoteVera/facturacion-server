@@ -39,4 +39,15 @@ final class StoreOutgoingPaymentRequest extends FormRequest
             'allocations.*.amount' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:999999999999.99'],
         ];
     }
+
+    public function messages(): array
+    {
+        return [
+            'payments.*.method.in' => 'Selecciona un medio de pago válido: efectivo, transferencia, tarjeta, cheque u otro.',
+            'payments.*.amount.decimal' => 'El importe del medio de pago admite máximo dos decimales.',
+            'payments.*.amount.gt' => 'El importe del medio de pago debe ser mayor que cero.',
+            'allocations.*.amount.decimal' => 'El importe aplicado admite máximo dos decimales.',
+            'allocations.*.amount.gt' => 'El importe aplicado debe ser mayor que cero.',
+        ];
+    }
 }

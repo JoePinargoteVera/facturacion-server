@@ -1,12 +1,14 @@
 <?php
 
 use App\Domain\Billing\DocumentStateMachine;
+use App\Domain\Billing\FinalConsumerInvoicePolicy;
 use App\Domain\Billing\SriPipelineState;
 use App\Jobs\ProcessSriInvoice;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\SriProcess;
 use App\Services\CompanyCertificateService;
+use App\Services\InvoiceDeliveryService;
 use App\Services\InvoiceService;
 use App\Services\InvoiceSnapshotService;
 use App\Services\SriService;
@@ -16,6 +18,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 
 uses(RefreshDatabase::class);
+
+it('usa la cola default salvo que exista una cola SRI dedicada', function (): void {
+    config()->set('services.sri.queue', 'default');
+    expect((new ProcessSriInvoice('company-1', 'document-1'))->queue)->toBe('default');
+
+    config()->set('services.sri.queue', 'sri');
+    expect((new ProcessSriInvoice('company-1', 'document-2'))->queue)->toBe('sri');
+});
 
 it('reanuda autorizacion pendiente sin repetir la recepcion', function (): void {
     [$document, $process] = sriPipelineDocument();
@@ -69,12 +79,28 @@ it('marca rechazo de recepcion como terminal', function (): void {
 
     $service->shouldReceive('generateXml')->once()->andReturn('<factura/>');
     $service->shouldReceive('signXml')->once()->andReturn('<factura-firmada/>');
-    $service->shouldReceive('send')->once()->andReturn(['estado' => 'DEVUELTA']);
+    $service->shouldReceive('send')->once()->andReturn([
+        'RespuestaRecepcionComprobante' => [
+            'estado' => 'DEVUELTA',
+            'comprobantes' => [
+                'comprobante' => [
+                    'mensajes' => [
+                        'mensaje' => [
+                            'mensaje' => 'ARCHIVO NO CUMPLE ESTRUCTURA XML',
+                            'informacionAdicional' => "Value '1.739130' excede fractionDigits 2.",
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]);
     $service->shouldNotReceive('authorize');
 
     $service->process($document, $process);
 
     expect($process->fresh()->state)->toBe(SriPipelineState::Rejected)
+        ->and($process->fresh()->last_error)->toContain('ARCHIVO NO CUMPLE ESTRUCTURA XML')
+        ->and($process->fresh()->last_error)->toContain("Value '1.739130'")
         ->and($document->fresh()->status)->toBe('rejected')
         ->and($document->fresh()->sri_status)->toBe('rejected');
 });
@@ -102,6 +128,8 @@ function partialSriService(): SriService
         app(InvoiceService::class),
         app(DocumentStateMachine::class),
         app(InvoiceSnapshotService::class),
+        app(FinalConsumerInvoicePolicy::class),
+        app(InvoiceDeliveryService::class),
     ])->makePartial();
 }
 

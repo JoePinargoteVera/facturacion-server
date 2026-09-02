@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
+use App\Models\Partner;
 use App\Models\Product;
 use App\Models\ProductCost;
 use App\Services\InventoryCostingService;
@@ -172,10 +173,21 @@ function costingProduct(): array
 
 function costingInvoice(Company $company, Product $product, int $quantity): Document
 {
+    $partner = Partner::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $company->id,
+        'type' => 'customer',
+        'name' => 'Cliente de prueba',
+        'identification_type' => 'ci',
+        'identification' => '0912345678',
+        'active' => true,
+    ]);
+
     $document = Document::query()->create([
         'id' => (string) Str::uuid(),
         'company_id' => $company->id,
         'type' => 'invoice',
+        'partner_id' => $partner->id,
         'number' => 'DRAFT-'.Str::upper(Str::random(6)),
         'issue_date' => now(),
         'currency' => 'USD',

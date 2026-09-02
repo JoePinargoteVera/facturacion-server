@@ -119,5 +119,6 @@ return [
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
     'refresh_ttl_days' => (int) env('AUTH_REFRESH_TTL_DAYS', 7),
     'invitation_ttl_hours' => (int) env('AUTH_INVITATION_TTL_HOURS', 72),
+    'customer_portal_session_minutes' => (int) env('CUSTOMER_PORTAL_SESSION_MINUTES', 480),
 
 ];

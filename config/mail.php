@@ -17,6 +17,12 @@ return [
     'default' => env('MAIL_MAILER', 'log'),
 
     /*
+    | Redirect every outgoing message to a safe inbox outside production.
+    | Leave this empty in production.
+    */
+    'test_recipient' => env('MAIL_TEST_RECIPIENT'),
+
+    /*
     |--------------------------------------------------------------------------
     | Mailer Configurations
     |--------------------------------------------------------------------------

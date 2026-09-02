@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
+use App\Models\Partner;
 use App\Models\Product;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -54,11 +55,21 @@ it('decreases product stock only once when an invoice is issued repeatedly', fun
         'min_stock' => 3,
     ]);
 
+    $partner = Partner::create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $company->id,
+        'type' => 'customer',
+        'name' => 'Cliente de prueba',
+        'identification_type' => 'ci',
+        'identification' => '0912345678',
+        'active' => true,
+    ]);
+
     $document = Document::create([
         'id' => (string) Str::uuid(),
         'company_id' => $company->id,
         'type' => 'invoice',
-        'partner_id' => null,
+        'partner_id' => $partner->id,
         'number' => 'DRAFT-001',
         'issue_date' => now(),
         'currency' => 'USD',

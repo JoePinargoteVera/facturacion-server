@@ -41,6 +41,7 @@ class Document extends Model
         'issued_snapshot' => 'array',
         'issued_at' => 'datetime',
         'cancelled_at' => 'datetime',
+        'is_final_consumer' => 'boolean',
         'discount_total' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'tax_total' => 'decimal:2',
@@ -57,6 +58,16 @@ class Document extends Model
     public function partner(): BelongsTo
     {
         return $this->belongsTo(Partner::class);
+    }
+
+    public function paymentMethod(): BelongsTo
+    {
+        return $this->belongsTo(PaymentMethod::class);
+    }
+
+    public function paymentTerm(): BelongsTo
+    {
+        return $this->belongsTo(PaymentTerm::class);
     }
 
     public function items(): HasMany
@@ -82,5 +93,10 @@ class Document extends Model
     public function sriProcess(): HasOne
     {
         return $this->hasOne(SriProcess::class);
+    }
+
+    public function emailDeliveries(): HasMany
+    {
+        return $this->hasMany(InvoiceEmailDelivery::class);
     }
 }

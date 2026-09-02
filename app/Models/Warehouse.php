@@ -2,24 +2,26 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\Auditable;
 use App\Models\Concerns\BelongsToCompany;
 use Database\Factories\WarehousesFactory;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-class Warehouse extends Model
+final class Warehouse extends Model
 {
     /** @use HasFactory<WarehousesFactory> */
-    use BelongsToCompany, HasFactory;
+    use Auditable, BelongsToCompany, HasFactory, HasUuids;
 
     public $incrementing = false;
 
     protected $keyType = 'string';
 
-    protected $fillable = [
-        'id',
-        'company_id',
-        'name',
-        'active',
-    ];
+    protected $guarded = [];
+
+    protected function casts(): array
+    {
+        return ['active' => 'boolean'];
+    }
 }

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
+use App\Domain\Billing\CreditSalesPolicy;
 use App\Domain\Billing\DocumentStateMachine;
+use App\Domain\Billing\FinalConsumerInvoicePolicy;
 use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Partner;
@@ -18,6 +20,8 @@ final readonly class UpdateInvoiceAction
     public function __construct(
         private InvoiceCalculationService $calculationService,
         private DocumentStateMachine $stateMachine,
+        private FinalConsumerInvoicePolicy $finalConsumerPolicy,
+        private CreditSalesPolicy $creditSalesPolicy,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -32,14 +36,18 @@ final readonly class UpdateInvoiceAction
 
             $this->stateMachine->assertEditable($locked);
 
-            $partner = Partner::query()
-                ->whereKey($data['partner_id'])
-                ->where('company_id', $locked->company_id)
-                ->where('active', true)
-                ->first();
+            $isFinalConsumer = (bool) ($data['is_final_consumer'] ?? false);
+            $partner = null;
+            if (! $isFinalConsumer) {
+                $partner = Partner::query()
+                    ->whereKey($data['partner_id'] ?? null)
+                    ->where('company_id', $locked->company_id)
+                    ->where('active', true)
+                    ->first();
 
-            if (! $partner) {
-                throw new RuntimeException('El cliente no existe, esta inactivo o pertenece a otra empresa.');
+                if (! $partner) {
+                    throw new RuntimeException('El cliente no existe, esta inactivo o pertenece a otra empresa.');
+                }
             }
 
             $calculation = $this->calculationService->calculate(
@@ -47,18 +55,37 @@ final readonly class UpdateInvoiceAction
                 $data['items'],
                 (string) ($data['currency'] ?? 'USD'),
             );
+            $this->finalConsumerPolicy->assertValidInput($data, $calculation->total);
+            $locked->loadMissing('company');
+            $paymentData = $this->creditSalesPolicy->resolvePaymentData(
+                $locked->company,
+                [
+                    'sale_condition' => $data['sale_condition'] ?? $locked->sale_condition ?? CreditSalesPolicy::CASH,
+                    'payment_term_id' => array_key_exists('payment_term_id', $data)
+                        ? $data['payment_term_id']
+                        : $locked->payment_term_id,
+                    'installments' => array_key_exists('installments', $data)
+                        ? $data['installments']
+                        : $locked->payment_schedule,
+                ],
+                $data['issue_date'] ?? $locked->issue_date,
+            );
 
             $locked->forceFill([
-                'partner_id' => $partner->id,
+                'partner_id' => $partner?->id,
+                'payment_method_id' => array_key_exists('payment_method_id', $data) ? $data['payment_method_id'] : $locked->payment_method_id,
+                'sale_condition' => $paymentData['sale_condition'],
+                'payment_term_id' => $paymentData['payment_term_id'],
+                'is_final_consumer' => $isFinalConsumer,
                 'issue_date' => $data['issue_date'] ?? $locked->issue_date,
                 'currency' => $calculation->currency,
                 'discount_total' => $calculation->discountTotal,
                 'subtotal' => $calculation->subtotal,
                 'tax_total' => $calculation->taxTotal,
                 'total' => $calculation->total,
-                'payment_terms_days' => $data['payment_terms_days'] ?? $locked->payment_terms_days,
-                'due_date' => array_key_exists('due_date', $data) ? $data['due_date'] : $locked->due_date,
-                'payment_schedule' => array_key_exists('installments', $data) ? $data['installments'] : $locked->payment_schedule,
+                'payment_terms_days' => $paymentData['payment_terms_days'],
+                'due_date' => $paymentData['due_date'],
+                'payment_schedule' => $paymentData['payment_schedule'],
                 'paid_amount' => '0.00',
                 'balance' => $calculation->total,
                 'payment_status' => 'unpaid',
@@ -86,7 +113,7 @@ final readonly class UpdateInvoiceAction
                 ]);
             }
 
-            return $locked->fresh(['company', 'partner', 'items.tax', 'items.product']);
+            return $locked->fresh(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product']);
         });
     }
 }

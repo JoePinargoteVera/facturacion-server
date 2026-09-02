@@ -7,7 +7,7 @@
     $emissionType = (string) config('services.sri.emission_type', '1');
 @endphp
 <?xml version="1.0" encoding="UTF-8"?>
-<factura id="comprobante" version="1.0.0">
+<factura id="comprobante" version="1.1.0">
   <infoTributaria>
     <ambiente>{{ $environmentCode }}</ambiente>
     <tipoEmision>{{ $emissionType }}</tipoEmision>
@@ -49,6 +49,10 @@
       <pago>
         <formaPago>{{ $paymentCode }}</formaPago>
         <total>{{ $formatMoney($doc->total) }}</total>
+        @if($paymentTermsDays > 0)
+        <plazo>{{ $paymentTermsDays }}</plazo>
+        <unidadTiempo>dias</unidadTiempo>
+        @endif
       </pago>
     </pagos>
   </infoFactura>

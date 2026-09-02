@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AssignRequestId;
+use App\Http\Middleware\AuthenticateCustomerPortal;
 use App\Http\Middleware\BindTenantContext;
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\EnsureAdminRole;
@@ -35,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => CheckPermission::class,
             'admin' => EnsureAdminRole::class,
             'idempotency' => EnsureIdempotentRequest::class,
+            'customer.portal' => AuthenticateCustomerPortal::class,
         ]);
         $middleware->prependToPriorityList(SubstituteBindings::class, JwtMiddleware::class);
         $middleware->appendToPriorityList(JwtMiddleware::class, BindTenantContext::class);

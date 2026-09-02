@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Domain\Billing\DocumentStateMachine;
 use App\Domain\Billing\DocumentStatus;
+use App\Domain\Billing\FinalConsumerInvoicePolicy;
 use App\Domain\Billing\SriPipelineState;
 use App\Models\Document;
 use App\Models\Partner;
@@ -26,6 +27,8 @@ class SriService
         private InvoiceService $invoiceService,
         private DocumentStateMachine $stateMachine,
         private InvoiceSnapshotService $snapshotService,
+        private FinalConsumerInvoicePolicy $finalConsumerPolicy,
+        private InvoiceDeliveryService $invoiceDeliveryService,
     ) {}
 
     public function process(Document $doc, ?SriProcess $process = null): Document
@@ -69,7 +72,13 @@ class SriService
                         'sri_response' => $reception['raw'],
                     ]);
                     $this->stateMachine->transition($doc, DocumentStatus::Rejected, 'Comprobante rechazado en recepcion SRI.');
-                    $this->updateProcess($process, SriPipelineState::Rejected, 'reception_rejected', true);
+                    $this->updateProcess(
+                        $process,
+                        SriPipelineState::Rejected,
+                        'reception_rejected',
+                        true,
+                        $this->extractSriError($reception['raw']),
+                    );
 
                     return $doc->refresh();
                 }
@@ -97,7 +106,13 @@ class SriService
                     'next_attempt_at' => now()->addSeconds(max(1, (int) config('services.sri.authorization_retry_seconds', 15))),
                 ])->save();
             } else {
-                $this->updateProcess($process, SriPipelineState::Rejected, 'authorization_rejected', true);
+                $this->updateProcess(
+                    $process,
+                    SriPipelineState::Rejected,
+                    'authorization_rejected',
+                    true,
+                    $this->extractSriError($authorization['raw']),
+                );
             }
 
             return $doc->refresh();
@@ -126,26 +141,47 @@ class SriService
         SriPipelineState $state,
         string $stage,
         bool $finished = false,
+        ?string $lastError = null,
     ): void {
         $process->forceFill([
             'state' => $state,
             'stage' => $stage,
             'next_attempt_at' => null,
-            'last_error' => null,
+            'last_error' => $lastError,
             'finished_at' => $finished ? now() : null,
         ])->save();
     }
 
+    private function extractSriError(array $payload): ?string
+    {
+        $messages = [];
+
+        array_walk_recursive($payload, function (mixed $value, mixed $key) use (&$messages): void {
+            if (! is_string($value) || ! in_array($key, ['mensaje', 'informacionAdicional'], true)) {
+                return;
+            }
+
+            $message = trim($value);
+            if ($message !== '') {
+                $messages[] = $message;
+            }
+        });
+
+        $message = implode(' — ', array_values(array_unique($messages)));
+
+        return $message !== '' ? mb_substr($message, 0, 4000) : null;
+    }
+
     public function generateXml(Document $doc): string
     {
-        $doc->loadMissing(['company', 'partner', 'items.tax', 'items.product']);
+        $doc->loadMissing(['company', 'partner', 'paymentMethod', 'items.tax', 'items.product']);
         $doc = $this->snapshotService->forXml($doc);
 
         if (! $doc->company) {
             throw new RuntimeException('La factura no tiene compania asociada para generar XML.');
         }
 
-        if (! $doc->partner) {
+        if (! $doc->is_final_consumer && ! $doc->partner) {
             throw new RuntimeException('La factura no tiene cliente asociado para generar XML.');
         }
 
@@ -157,7 +193,8 @@ class SriService
         $establishment = str_pad((string) ($doc->establishment ?: ($sequence?->establishment ?? '001')), 3, '0', STR_PAD_LEFT);
         $emissionPoint = str_pad((string) ($doc->emission_point ?: ($sequence?->emission_point ?? '001')), 3, '0', STR_PAD_LEFT);
 
-        $buyerData = $this->resolveBuyerData($doc->partner);
+        $this->finalConsumerPolicy->assertIssuable($doc);
+        $buyerData = $this->resolveBuyerData($doc->partner, (bool) $doc->is_final_consumer);
         $preparedItems = $this->prepareItemsForXml($doc);
         // dd($doc, $buyerData, $preparedItems);
 
@@ -170,7 +207,8 @@ class SriService
             'buyerIdentification' => $buyerData['identification'],
             'buyerName' => $buyerData['name'],
             'obligadoContabilidad' => strtoupper((string) config('services.sri.obligado_contabilidad', 'NO')),
-            'paymentCode' => (string) config('services.sri.default_payment_code', '01'),
+            'paymentCode' => (string) ($doc->paymentMethod?->sri_code ?: config('services.sri.default_payment_code', '01')),
+            'paymentTermsDays' => (int) ($doc->payment_terms_days ?? 0),
             'totalDiscount' => $preparedItems['totalDiscount'],
             'details' => $preparedItems['details'],
             'taxTotals' => $preparedItems['taxTotals'],
@@ -226,6 +264,7 @@ class SriService
             $this->stateMachine->transition($doc, DocumentStatus::Authorized, 'Comprobante autorizado por el SRI.');
 
             $this->invoiceService->syncAuthorizedInvoiceSequence($doc);
+            $this->invoiceDeliveryService->queueAutomatic($doc->refresh());
 
             return;
         }
@@ -353,17 +392,25 @@ class SriService
             ->first();
     }
 
-    private function resolveBuyerData(Partner $partner): array
+    private function resolveBuyerData(?Partner $partner, bool $isFinalConsumer): array
     {
-        $identification = preg_replace('/\s+/', '', (string) ($partner->identification ?? ''));
-        $typeHint = strtolower((string) ($partner->identification_type ?? ''));
-
-        if ($identification === '') {
+        if ($isFinalConsumer) {
             return [
                 'type' => '07',
                 'identification' => '9999999999999',
                 'name' => 'CONSUMIDOR FINAL',
             ];
+        }
+
+        if (! $partner) {
+            throw new RuntimeException('La factura no tiene cliente asociado para generar XML.');
+        }
+
+        $identification = preg_replace('/\s+/', '', (string) ($partner->identification ?? ''));
+        $typeHint = strtolower((string) ($partner->identification_type ?? ''));
+
+        if ($identification === '') {
+            throw new RuntimeException('El cliente identificado no tiene un número de identificación válido.');
         }
 
         $map = [

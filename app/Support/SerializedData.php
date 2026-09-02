@@ -26,6 +26,7 @@ class SerializedData
             'phone' => $company->phone,
             'address' => $company->address,
             'environment' => $company->environment,
+            'allow_credit_sales' => (bool) $company->allow_credit_sales,
             'created_at' => optional($company->created_at)->toDateTimeString(),
             'updated_at' => optional($company->updated_at)->toDateTimeString(),
         ];
@@ -142,6 +143,10 @@ class SerializedData
             'id' => $document->id,
             'company_id' => $document->company_id,
             'partner_id' => $document->partner_id,
+            'payment_method_id' => $document->payment_method_id,
+            'sale_condition' => $document->sale_condition ?? 'cash',
+            'payment_term_id' => $document->payment_term_id,
+            'is_final_consumer' => (bool) $document->is_final_consumer,
             'type' => $document->type,
             'number' => $document->number,
             'authorization_number' => data_get(
@@ -198,6 +203,17 @@ class SerializedData
                 'address' => $document->partner->address,
                 'identification_type' => $document->partner->identification_type,
                 'identification' => $document->partner->identification,
+            ] : null,
+            'payment_method' => $document->paymentMethod ? [
+                'id' => $document->paymentMethod->id,
+                'name' => $document->paymentMethod->name,
+                'sri_code' => $document->paymentMethod->sri_code,
+            ] : null,
+            'payment_term' => $document->paymentTerm ? [
+                'id' => $document->paymentTerm->id,
+                'name' => $document->paymentTerm->name,
+                'days' => (int) $document->paymentTerm->days,
+                'active' => (bool) $document->paymentTerm->active,
             ] : null,
             'items' => $document->items->map(fn ($item) => [
                 'id' => $item->id,

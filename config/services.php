@@ -36,6 +36,7 @@ return [
     ],
 
     'sri' => [
+        'queue' => env('SRI_QUEUE', 'default'),
         'environment' => env('SRI_ENVIRONMENT', 'test'),
         'wsdl_recepcion' => env('SRI_WSDL_RECEPCION'),
         'wsdl_autorizacion' => env('SRI_WSDL_AUTORIZACION'),

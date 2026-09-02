@@ -196,6 +196,7 @@ class BillingSetupController extends Controller
             'phone' => $company->phone,
             'address' => $company->address,
             'environment' => $company->environment,
+            'allow_credit_sales' => (bool) $company->allow_credit_sales,
             'created_at' => optional($company->created_at)->toDateTimeString(),
             'updated_at' => optional($company->updated_at)->toDateTimeString(),
         ];
