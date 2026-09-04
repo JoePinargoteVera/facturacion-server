@@ -17,6 +17,7 @@ use App\Models\Role;
 use App\Models\Sequence;
 use App\Models\Tax;
 use App\Models\User;
+use App\Services\AuthorizedInvoiceArtifacts;
 use App\Services\InvoiceService;
 use App\Services\SriService;
 use Illuminate\Database\QueryException;
@@ -77,6 +78,47 @@ it('crea una factura en borrador con el esquema actual', function () {
     ]);
 
     $this->assertDatabaseCount('document_items', 1);
+});
+
+it('abre el RIDE con una URL temporal y conserva el nombre nativo de descarga', function () {
+    $context = buildInvoiceContext();
+    $headers = authHeadersForCompany($context['company']->id);
+    $document = Document::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $context['company']->id,
+        'partner_id' => $context['partner']->id,
+        'type' => 'invoice',
+        'number' => '001-001-000000015',
+        'issue_date' => now()->toDateString(),
+        'status' => 'authorized',
+        'sri_status' => 'authorized',
+        'subtotal' => 100,
+        'tax_total' => 15,
+        'total' => 115,
+        'currency' => 'USD',
+    ]);
+
+    $this->mock(AuthorizedInvoiceArtifacts::class, function ($mock): void {
+        $mock->shouldReceive('ridePdf')->once()->andReturn('%PDF-test');
+    });
+
+    $urlResponse = $this->withHeaders($headers)
+        ->getJson("/api/invoices/{$document->id}/ride-url")
+        ->assertOk()
+        ->assertJsonStructure(['data' => ['url', 'expires_at']]);
+
+    $signedUrl = $urlResponse->json('data.url');
+    expect($signedUrl)->toBeString()
+        ->and(parse_url($signedUrl, PHP_URL_HOST))->toBeNull();
+
+    $this->get($signedUrl)
+        ->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertHeader('Content-Disposition', 'inline; filename="RIDE-001-001-000000015.pdf"')
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertContent('%PDF-test');
+
+    $this->get($signedUrl.'&tampered=1')->assertForbidden();
 });
 
 it('firma el xml y envia el p12 y claves cifrados al microservicio', function () {

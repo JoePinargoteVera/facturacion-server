@@ -59,6 +59,10 @@ Route::prefix('portal')->group(function () {
     });
 });
 
+Route::get('invoice-rides/{document}', [InvoiceWorkflowController::class, 'ride'])
+    ->middleware(['signed:relative', 'throttle:30,1'])
+    ->name('invoices.ride.view');
+
 Route::middleware(['jwt', 'tenant'])->group(function () {
     Route::get('dashboard', [ReportingController::class, 'dashboard'])->middleware('permission:dashboard.view');
     Route::get('reports/analytics', [ReportingController::class, 'analytics'])->middleware('permission:reports.view');
@@ -144,6 +148,8 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
         Route::get('{document}/sri-status', [InvoiceWorkflowController::class, 'sriStatus'])->middleware('permission:documents.read');
         Route::put('{document}', [InvoiceWorkflowController::class, 'update'])->middleware('permission:documents.update');
         Route::get('{document}/xml', [InvoiceWorkflowController::class, 'xml'])->middleware('permission:documents.read');
+        Route::get('{document}/ride-url', [InvoiceWorkflowController::class, 'rideUrl'])->middleware('permission:documents.read');
+        Route::get('{document}/ride', [InvoiceWorkflowController::class, 'ride'])->middleware('permission:documents.read');
         Route::post('{document}/send-email', [InvoiceWorkflowController::class, 'sendEmail'])->middleware('permission:documents.send');
         Route::post('{document}/issue', [InvoiceWorkflowController::class, 'issue'])
             ->middleware(['permission:documents.issue', 'idempotency'])

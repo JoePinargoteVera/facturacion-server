@@ -14,13 +14,16 @@ use App\Http\Requests\Invoice\UpdateInvoiceRequest;
 use App\Http\Resources\InvoicePreviewResource;
 use App\Models\Document;
 use App\Models\User;
+use App\Services\AuthorizedInvoiceArtifacts;
 use App\Services\InvoiceCalculationService;
 use App\Services\InvoiceDeliveryService;
 use App\Services\SriService;
 use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\URL;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Throwable;
 
@@ -229,6 +232,49 @@ class InvoiceWorkflowController extends Controller
         ]);
     }
 
+    public function ride(
+        Document $document,
+        Request $request,
+        AuthorizedInvoiceArtifacts $artifacts,
+    ): Response {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
+
+        $pdf = $artifacts->ridePdf($document);
+        $fileNumber = preg_replace('/[^A-Za-z0-9._-]+/', '-', $this->rideNumber($document)) ?: $document->id;
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="RIDE-'.$fileNumber.'.pdf"',
+            'Content-Length' => (string) strlen($pdf),
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function rideUrl(Document $document, Request $request): JsonResponse
+    {
+        $this->ensureDocumentBelongsToUserCompany($document, $request->user());
+
+        if ($document->status !== 'authorized' || $document->sri_status !== 'authorized') {
+            return response()->json([
+                'message' => 'Solo se pueden abrir comprobantes autorizados por el SRI.',
+            ], 422);
+        }
+
+        $expiresAt = now()->addMinutes(2);
+
+        return response()->json([
+            'data' => [
+                'url' => URL::temporarySignedRoute(
+                    'invoices.ride.view',
+                    $expiresAt,
+                    ['document' => $document->getRouteKey()],
+                    absolute: false,
+                ),
+                'expires_at' => $expiresAt->toIso8601String(),
+            ],
+        ]);
+    }
+
     public function sendEmail(
         Request $request,
         Document $document,
@@ -268,5 +314,21 @@ class InvoiceWorkflowController extends Controller
         if ((string) $document->company_id !== (string) $userCompanyId) {
             throw new NotFoundHttpException('Factura no encontrada.');
         }
+    }
+
+    private function rideNumber(Document $document): string
+    {
+        $rawNumber = trim((string) ($document->number ?: ''));
+        if (preg_match('/^\d{3}-\d{3}-\d{9}$/', $rawNumber)) {
+            return $rawNumber;
+        }
+
+        $establishment = preg_replace('/\D/', '', (string) ($document->establishment ?: ''));
+        $emissionPoint = preg_replace('/\D/', '', (string) ($document->emission_point ?: ''));
+        $sequential = preg_replace('/\D/', '', $rawNumber);
+
+        return $establishment && $emissionPoint && $sequential
+            ? str_pad($establishment, 3, '0', STR_PAD_LEFT).'-'.str_pad($emissionPoint, 3, '0', STR_PAD_LEFT).'-'.str_pad($sequential, 9, '0', STR_PAD_LEFT)
+            : ($rawNumber ?: (string) $document->id);
     }
 }

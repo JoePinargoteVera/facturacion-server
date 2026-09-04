@@ -9,6 +9,8 @@ use RuntimeException;
 
 class AuthorizedInvoiceArtifacts
 {
+    public function __construct(private readonly InvoiceRideData $rideData) {}
+
     public function authorizedXml(Document $document): string
     {
         $this->ensureAuthorized($document);
@@ -52,7 +54,11 @@ class AuthorizedInvoiceArtifacts
             'items.product',
         ]);
 
-        return Pdf::loadView('pdf.invoice-ride', ['document' => $document])
+        $authorization = $this->authorizationNode((array) $document->sri_response);
+
+        return Pdf::loadView('pdf.invoice-ride', [
+            'ride' => $this->rideData->build($document, $authorization),
+        ])
             ->setPaper('a4')
             ->output();
     }
