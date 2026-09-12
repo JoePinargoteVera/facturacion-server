@@ -18,7 +18,11 @@ final class PaymentMethod extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['active' => 'boolean'];
+    protected $casts = [
+        'active' => 'boolean',
+        'affects_cash' => 'boolean',
+        'requires_reference' => 'boolean',
+    ];
 
     public function company(): BelongsTo
     {

@@ -51,7 +51,7 @@ class InvoiceWorkflowController extends Controller
     {
         $query = Document::query()
             ->where('type', 'invoice')
-            ->with(['partner:id,name,identification', 'company:id,name', 'paymentMethod:id,name,sri_code', 'paymentTerm:id,name,days,active', 'items', 'receivables'])
+            ->with(['partner:id,name,identification', 'company:id,name', 'paymentMethod:id,name,sri_code', 'paymentTerm:id,name,days,active', 'issuedBy:id,name,email', 'payments.paymentMethod:id,name,type,affects_cash', 'items', 'receivables'])
             ->orderByDesc('issue_date')
             ->orderByDesc('created_at');
 
@@ -188,7 +188,7 @@ class InvoiceWorkflowController extends Controller
     public function show(Document $document): JsonResponse
     {
         $this->ensureDocumentBelongsToUserCompany($document, request()->user());
-        $document->load(['company', 'partner', 'paymentMethod', 'paymentTerm', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
+        $document->load(['company', 'partner', 'paymentMethod', 'paymentTerm', 'issuedBy:id,name,email', 'payments.paymentMethod:id,name,type,affects_cash', 'items.tax', 'items.product', 'sriLogs', 'sriProcess', 'receivables']);
 
         return response()->json([
             'data' => SerializedData::serializeDocument($document),

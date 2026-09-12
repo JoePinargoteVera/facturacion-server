@@ -3,6 +3,8 @@
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\Billing\BillingSetupController;
+use App\Http\Controllers\CashRegisterController;
+use App\Http\Controllers\CashSessionController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompanyInvitationController;
@@ -20,13 +22,16 @@ use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PaymentMethodController;
 use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\PermissionController;
+use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ProductImageController;
 use App\Http\Controllers\PurchaseAttachmentController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceivableController;
 use App\Http\Controllers\ReportingController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\TaxController;
+use App\Http\Controllers\UnitOfMeasureController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WarehouseController;
 use Illuminate\Support\Facades\Route;
@@ -46,16 +51,30 @@ Route::prefix('auth')->group(function () {
 });
 
 Route::prefix('portal')->group(function () {
-    Route::post('access/request', [CustomerPortalController::class, 'requestAccess'])->middleware('throttle:5,1');
-    Route::post('access/verify', [CustomerPortalController::class, 'verifyAccess'])->middleware('throttle:10,1');
+    Route::post('register', [CustomerPortalController::class, 'register'])->middleware('throttle:5,1');
+    Route::post('login', [CustomerPortalController::class, 'login'])->middleware('throttle:login');
+    Route::post('refresh', [CustomerPortalController::class, 'refresh'])->middleware('throttle:refresh');
+    Route::post('email/verify', [CustomerPortalController::class, 'verifyEmail'])->middleware('throttle:10,1');
+    Route::post('email/resend', [CustomerPortalController::class, 'resendVerification'])->middleware('throttle:5,1');
     Route::post('consumer-final/verify', [CustomerPortalController::class, 'verifyFinalConsumer'])->middleware('throttle:20,1');
     Route::post('consumer-final/ride', [CustomerPortalController::class, 'finalConsumerRide'])->middleware('throttle:20,1');
     Route::post('consumer-final/xml', [CustomerPortalController::class, 'finalConsumerXml'])->middleware('throttle:20,1');
 
     Route::middleware('customer.portal')->group(function () {
-        Route::get('documents', [CustomerPortalController::class, 'documents']);
+        Route::post('logout', [CustomerPortalController::class, 'logout']);
+        Route::get('me', [CustomerPortalController::class, 'me']);
+        Route::get('dashboard', [CustomerPortalController::class, 'dashboard']);
+        Route::get('documents', [CustomerPortalController::class, 'documentHistory']);
+        Route::get('documents/{document}', [CustomerPortalController::class, 'document']);
         Route::get('documents/{document}/ride', [CustomerPortalController::class, 'ride']);
         Route::get('documents/{document}/xml', [CustomerPortalController::class, 'xml']);
+        Route::get('payments', [CustomerPortalController::class, 'payments']);
+        Route::get('profile', [CustomerPortalController::class, 'profile']);
+        Route::put('profile', [CustomerPortalController::class, 'updateProfile']);
+        Route::get('catalog/categories', [CustomerPortalController::class, 'categories']);
+        Route::get('catalog/products', [CustomerPortalController::class, 'products']);
+        Route::get('catalog/products/{product}', [CustomerPortalController::class, 'product']);
+        Route::post('quote/preview', [CustomerPortalController::class, 'quotePreview'])->middleware('throttle:30,1');
     });
 });
 
@@ -64,6 +83,7 @@ Route::get('invoice-rides/{document}', [InvoiceWorkflowController::class, 'ride'
     ->name('invoices.ride.view');
 
 Route::middleware(['jwt', 'tenant'])->group(function () {
+    Route::get('units-of-measure', [UnitOfMeasureController::class, 'index']);
     Route::get('dashboard', [ReportingController::class, 'dashboard'])->middleware('permission:dashboard.view');
     Route::get('reports/analytics', [ReportingController::class, 'analytics'])->middleware('permission:reports.view');
 
@@ -119,9 +139,13 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
     Route::prefix('products')->group(function () {
         Route::get('/', [ProductController::class, 'index'])->middleware('permission:products.read');
         Route::post('/', [ProductController::class, 'create'])->middleware('permission:products.create');
+        Route::get('/search', [ProductController::class, 'search'])->middleware('permission:products.read');
+        Route::get('/by-barcode/{barcode}', [ProductController::class, 'byBarcode'])->middleware('permission:products.read');
         Route::get('/{id}/inventory', [ProductController::class, 'inventory'])->middleware('permission:inventory.read');
         Route::post('/{id}/inventory/movements', [ProductController::class, 'storeInventoryMovement'])->middleware('permission:inventory.adjust|inventory.move');
         Route::get('/{id}', [ProductController::class, 'show'])->middleware('permission:products.read');
+        Route::post('/{product}/images', [ProductImageController::class, 'store'])->middleware('permission:products.update');
+        Route::delete('/{product}/images/{image}', [ProductImageController::class, 'destroy'])->middleware('permission:products.update');
         Route::put('/{id}', [ProductController::class, 'edit'])->middleware('permission:products.update');
         Route::delete('/{id}', [ProductController::class, 'softDelete'])->middleware('permission:products.delete');
     });
@@ -186,6 +210,36 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
     });
 
     Route::get('inventory', [InventoryController::class, 'index'])->middleware('permission:inventory.read');
+
+    Route::prefix('cash-registers')->group(function () {
+        Route::get('/', [CashRegisterController::class, 'index'])->middleware('permission:cash.registers.read|cash.open');
+        Route::post('/', [CashRegisterController::class, 'store'])->middleware('permission:cash.registers.manage');
+        Route::put('{cashRegister}', [CashRegisterController::class, 'update'])->middleware('permission:cash.registers.manage');
+    });
+
+    Route::prefix('cash-sessions')->group(function () {
+        Route::get('/', [CashSessionController::class, 'index'])->middleware('permission:cash.sessions.read');
+        Route::get('current', [CashSessionController::class, 'current'])->middleware('permission:pos.use|cash.open');
+        Route::get('dashboard', [CashSessionController::class, 'dashboard'])->middleware('permission:cash.sessions.read');
+        Route::post('open', [CashSessionController::class, 'open'])->middleware(['permission:cash.open', 'idempotency'])->name('cash-sessions.open');
+        Route::post('{cashSession}/movements', [CashSessionController::class, 'movement'])
+            ->middleware(['permission:cash.cash_in|cash.cash_out|cash.withdraw', 'idempotency'])->name('cash-sessions.movements');
+        Route::post('{cashSession}/close', [CashSessionController::class, 'close'])->middleware(['permission:cash.close', 'idempotency'])->name('cash-sessions.close');
+        Route::post('{cashSession}/approve-close', [CashSessionController::class, 'approveClose'])->middleware(['permission:cash.approve_difference', 'idempotency'])->name('cash-sessions.approve-close');
+        Route::get('{cashSession}/report', [CashSessionController::class, 'report'])->middleware('permission:cash.sessions.read|cash.close');
+    });
+
+    Route::prefix('pos')->middleware('permission:pos.use')->group(function () {
+        Route::get('setup', [PosController::class, 'setup']);
+        Route::get('customers/{partner}/credits', [PosController::class, 'customerCredits'])->middleware('permission:pos.sell');
+        Route::get('sales', [PosController::class, 'sales'])->middleware('permission:pos.refund');
+        Route::post('sales', [PosController::class, 'sell'])->middleware(['permission:pos.sell', 'idempotency'])->name('pos.sales.store');
+        Route::post('sales/{document}/prints', [PosController::class, 'recordPrint'])->middleware('permission:pos.reprint');
+        Route::post('sales/{document}/refunds', [PosController::class, 'refund'])->middleware(['permission:pos.refund', 'idempotency'])->name('pos.sales.refund');
+        Route::get('suspended-sales', [PosController::class, 'suspended'])->middleware('permission:pos.resume_sale');
+        Route::post('suspended-sales', [PosController::class, 'suspend'])->middleware(['permission:pos.suspend_sale', 'idempotency'])->name('pos.sales.suspend');
+        Route::post('suspended-sales/{suspendedSale}/resume', [PosController::class, 'resume'])->middleware('permission:pos.resume_sale');
+    });
 
     Route::prefix('purchases')->group(function () {
         Route::get('/', [PurchaseController::class, 'index'])->middleware('permission:purchases.read');
@@ -255,6 +309,8 @@ Route::middleware(['jwt', 'tenant', 'admin'])->group(function () {
     Route::prefix('invitations')->group(function () {
         Route::get('/', [CompanyInvitationController::class, 'index']);
         Route::post('/', [CompanyInvitationController::class, 'store']);
+        Route::put('/{invitation}', [CompanyInvitationController::class, 'update']);
+        Route::post('/{invitation}/resend', [CompanyInvitationController::class, 'resend']);
         Route::delete('/{invitation}', [CompanyInvitationController::class, 'revoke']);
     });
 

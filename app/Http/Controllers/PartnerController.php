@@ -15,12 +15,25 @@ class PartnerController extends Controller
 {
     public function index(Request $request)
     {
+        $filters = $request->validate([
+            'role' => ['nullable', 'string', 'in:customer,supplier'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:250'],
+        ]);
+        $term = mb_strtolower(trim((string) ($filters['search'] ?? '')));
         $partners = Partner::active()->with('roles')
             ->when($request->filled('role'), fn ($query) => $query->whereHas(
                 'roles',
                 fn ($roles) => $roles->where('role', $request->query('role'))->where('active', true),
             ))
-            ->orderBy('name')->get()
+            ->when($term !== '', function ($query) use ($term): void {
+                $like = "%{$term}%";
+                $query->where(function ($builder) use ($like): void {
+                    $builder->whereRaw('LOWER(name) LIKE ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(identification, ?)) LIKE ?', ['', $like]);
+                });
+            })
+            ->orderBy('name')->limit((int) ($filters['limit'] ?? 250))->get()
             ->map(fn (Partner $partner) => SerializedData::serializePartner($partner));
 
         return ApiResponse::success('Partners obtenidos con exito', $partners);

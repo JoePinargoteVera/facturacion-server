@@ -9,6 +9,7 @@ use App\Http\Resources\InventoryResource;
 use App\Models\Inventory;
 use App\Models\Warehouse;
 use App\Support\ApiResponse;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 
@@ -18,7 +19,7 @@ final class InventoryController extends Controller
     {
         $filters = $request->validated();
         $query = Inventory::query()
-            ->with(['product:id,name,sku,barcode', 'warehouse:id,name'])
+            ->with(['product:id,name,sku,barcode,base_unit_id', 'product.baseUnit', 'warehouse:id,name'])
             ->when($filters['search'] ?? null, function (Builder $builder, string $search): void {
                 $term = '%'.mb_strtolower(trim($search)).'%';
                 $builder->whereHas('product', function (Builder $product) use ($term): void {
@@ -46,6 +47,31 @@ final class InventoryController extends Controller
             .'COALESCE(SUM(CASE WHEN (stock - reserved_stock) <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_count'
         )->first();
 
+        $quantityGroups = (clone $query)
+            ->with(['product:id,base_unit_id', 'product.baseUnit'])
+            ->get(['id', 'product_id', 'stock', 'reserved_stock'])
+            ->groupBy(fn (Inventory $inventory): string => ($inventory->product?->baseUnit?->dimension ?? 'count').'|'.($inventory->product?->baseUnit?->code ?? 'unit'))
+            ->map(function ($rows): array {
+                $unit = $rows->first()?->product?->baseUnit;
+                $stock = BigDecimal::zero()->toScale(6);
+                $reserved = BigDecimal::zero()->toScale(6);
+                foreach ($rows as $row) {
+                    $stock = $stock->plus((string) $row->stock);
+                    $reserved = $reserved->plus((string) $row->reserved_stock);
+                }
+
+                return [
+                    'unit_code' => $unit?->code ?? 'unit',
+                    'unit_name' => $unit?->name ?? 'Unidad',
+                    'unit_symbol' => $unit?->symbol ?? 'und',
+                    'unit_dimension' => $unit?->dimension ?? 'count',
+                    'unit_precision' => (int) ($unit?->decimal_precision ?? 0),
+                    'stock' => (string) $stock,
+                    'reserved_stock' => (string) $reserved,
+                    'available_stock' => (string) $stock->minus($reserved),
+                ];
+            })->values()->all();
+
         $paginator = $query
             ->orderBy('product_id')
             ->orderBy('warehouse_id')
@@ -57,12 +83,13 @@ final class InventoryController extends Controller
         return ApiResponse::success('Inventario obtenido con éxito', [
             'rows' => $rows,
             'summary' => [
-                'stock' => (int) ($summary->stock ?? 0),
-                'reserved_stock' => (int) ($summary->reserved_stock ?? 0),
-                'available_stock' => (int) ($summary->available_stock ?? 0),
-                'inventory_value' => (float) ($summary->inventory_value ?? 0),
+                'stock' => (string) ($summary->stock ?? '0.000000'),
+                'reserved_stock' => (string) ($summary->reserved_stock ?? '0.000000'),
+                'available_stock' => (string) ($summary->available_stock ?? '0.000000'),
+                'inventory_value' => (string) ($summary->inventory_value ?? '0.00'),
                 'low_stock_count' => (int) ($summary->low_stock_count ?? 0),
                 'out_of_stock_count' => (int) ($summary->out_of_stock_count ?? 0),
+                'quantity_groups' => $quantityGroups,
             ],
             'warehouses' => $warehouses,
             'pagination' => [

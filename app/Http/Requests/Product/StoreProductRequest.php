@@ -4,9 +4,14 @@ namespace App\Http\Requests\Product;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class StoreProductRequest extends FormRequest
 {
+    private const UNIT_ID = '00000000-0000-0000-0000-000000000001';
+
+    private const SERVICE_ID = '00000000-0000-0000-0000-000000000012';
+
     public function authorize(): bool
     {
         return true;
@@ -14,9 +19,14 @@ class StoreProductRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        $type = (string) $this->input('type', 'product');
         $this->merge([
             'company_id' => $this->user()?->company_id,
-            'sku' => is_string($this->input('sku')) ? strtoupper(trim($this->input('sku'))) : $this->input('sku'),
+            'sku' => $this->normalizedCode($this->input('sku'), true),
+            'barcode' => $this->normalizedCode($this->input('barcode')),
+            'type' => $type,
+            'base_unit_id' => $this->input('base_unit_id') ?: ($type === 'service' ? self::SERVICE_ID : self::UNIT_ID),
+            'track_inventory' => $type === 'service' ? false : $this->boolean('track_inventory', true),
         ]);
     }
 
@@ -32,21 +42,55 @@ class StoreProductRequest extends FormRequest
                 'max:100',
                 Rule::unique('products', 'sku')->where('company_id', $this->input('company_id')),
             ],
-            'barcode' => ['nullable', 'string', 'max:100'],
+            'barcode' => [
+                'nullable', 'string', 'max:100',
+                Rule::unique('products', 'barcode')->where('company_id', $this->input('company_id')),
+            ],
             'category_id' => ['nullable', 'uuid', Rule::exists('categories', 'id')->where('company_id', $this->user()?->company_id)],
             'type' => ['nullable', 'in:product,service'],
+            'base_unit_id' => ['required', 'uuid', Rule::exists('units_of_measure', 'id')->where('active', true)],
+            'track_inventory' => ['required', 'boolean'],
+            'allow_fractional_quantity' => ['sometimes', 'boolean'],
+            'track_batches' => ['sometimes', 'boolean'],
+            'track_expiration' => ['sometimes', 'boolean'],
+            'track_serial_numbers' => ['sometimes', 'boolean'],
             'active' => ['nullable', 'boolean'],
             'default_discount_percent' => ['nullable', 'numeric', 'gte:0', 'lte:100'],
             'tax_id' => ['nullable', 'uuid', Rule::exists('taxes', 'id')->where('company_id', $this->user()?->company_id)],
             'tax_included' => ['nullable', 'boolean'],
             'metadata' => ['nullable', 'array'],
-            'price' => ['nullable', 'numeric', 'gte:0'],
+            'price' => ['nullable', 'numeric', 'decimal:0,6', 'gte:0'],
             'price_type' => ['nullable', 'in:sale,wholesale,special'],
             'price_starts_at' => ['nullable', 'date'],
             'price_ends_at' => ['nullable', 'date', 'after_or_equal:price_starts_at'],
             'currency' => ['nullable', 'string', 'max:5'],
-            'cost' => ['nullable', 'numeric', 'gte:0'],
+            'cost' => ['nullable', 'numeric', 'decimal:0,6', 'gte:0'],
             'effective_from' => ['nullable', 'date'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            $tracksInventory = $this->boolean('track_inventory');
+            if (! $tracksInventory && collect(['track_batches', 'track_expiration', 'track_serial_numbers'])->contains(fn (string $field) => $this->boolean($field))) {
+                $validator->errors()->add('track_inventory', 'Lotes, caducidad y series requieren control de inventario.');
+            }
+            if ($this->boolean('track_expiration') && ! $this->boolean('track_batches')) {
+                $validator->errors()->add('track_expiration', 'El control de caducidad requiere control por lotes.');
+            }
+            if ($this->boolean('track_serial_numbers') && $this->boolean('allow_fractional_quantity')) {
+                $validator->errors()->add('track_serial_numbers', 'Los productos serializados no admiten cantidades fraccionarias.');
+            }
+        });
+    }
+
+    private function normalizedCode(mixed $value, bool $uppercase = false): ?string
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        return $uppercase ? strtoupper(trim($value)) : trim($value);
     }
 }

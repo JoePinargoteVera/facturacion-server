@@ -39,6 +39,11 @@ final class PaymentAllocation extends Model
         return $this->belongsTo(Payable::class);
     }
 
+    public function document(): BelongsTo
+    {
+        return $this->belongsTo(Document::class);
+    }
+
     public function reversedAllocation(): BelongsTo
     {
         return $this->belongsTo(self::class, 'reverses_allocation_id');
@@ -48,6 +53,7 @@ final class PaymentAllocation extends Model
     {
         return Payment::withoutGlobalScopes()->whereKey($this->payment_id)->value('company_id')
             ?? ($this->receivable_id ? Receivable::withoutGlobalScopes()->whereKey($this->receivable_id)->value('company_id') : null)
-            ?? ($this->payable_id ? Payable::withoutGlobalScopes()->whereKey($this->payable_id)->value('company_id') : null);
+            ?? ($this->payable_id ? Payable::withoutGlobalScopes()->whereKey($this->payable_id)->value('company_id') : null)
+            ?? ($this->document_id ? Document::withoutGlobalScopes()->whereKey($this->document_id)->value('company_id') : null);
     }
 }

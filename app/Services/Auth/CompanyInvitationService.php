@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Services\Auth;
 
+use App\Mail\CompanyInvitationMail;
 use App\Models\CompanyInvitation;
 use App\Models\Role;
 use App\Models\User;
 use App\Tenancy\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 final class CompanyInvitationService
@@ -29,6 +32,15 @@ final class CompanyInvitationService
             throw new InvitationException('Ya existe un usuario con ese correo.');
         }
 
+        if (CompanyInvitation::query()
+            ->where('email', $normalizedEmail)
+            ->whereNull('accepted_at')
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', now())
+            ->exists()) {
+            throw new InvitationException('Ya existe una invitación pendiente para ese correo.');
+        }
+
         $plain = Str::random(64);
         $invitation = CompanyInvitation::query()->create([
             'company_id' => $companyId,
@@ -36,10 +48,75 @@ final class CompanyInvitationService
             'invited_by' => $inviterId,
             'email' => $normalizedEmail,
             'token_hash' => hash('sha256', $plain),
+            'invitation_token' => $plain,
             'expires_at' => now()->addHours((int) config('auth.invitation_ttl_hours', 72)),
         ]);
 
-        return ['invitation' => $invitation->load('role:id,name'), 'token' => $plain];
+        $invitation->load(['role:id,name', 'company:id,name']);
+        try {
+            $this->send($invitation);
+        } catch (\Throwable $exception) {
+            $invitation->delete();
+            Log::error('No se pudo enviar la invitación de usuario.', [
+                'email' => $normalizedEmail,
+                'company_id' => $companyId,
+                'exception' => $exception,
+            ]);
+            throw new InvitationException('No se pudo enviar el correo de invitación. Verifica la configuración de correo e inténtalo nuevamente.');
+        }
+
+        return ['invitation' => $invitation, 'token' => $plain];
+    }
+
+    public function resend(CompanyInvitation $invitation): CompanyInvitation
+    {
+        $this->assertUsable($invitation);
+        if (! $invitation->invitation_token) {
+            throw new InvitationException('Esta invitación antigua no puede reenviarse. Cancélala y crea una nueva.');
+        }
+
+        $invitation->loadMissing(['role:id,name', 'company:id,name']);
+
+        try {
+            $this->send($invitation);
+        } catch (\Throwable $exception) {
+            Log::error('No se pudo reenviar la invitación de usuario.', [
+                'invitation_id' => $invitation->id,
+                'exception' => $exception,
+            ]);
+            throw new InvitationException('No se pudo reenviar el correo. Verifica la configuración e inténtalo nuevamente.');
+        }
+
+        return $invitation->refresh()->load('role:id,name');
+    }
+
+    public function updateRole(CompanyInvitation $invitation, string $roleId): CompanyInvitation
+    {
+        $this->assertUsable($invitation);
+        $role = Role::withoutGlobalScopes()->whereKey($roleId)->where('active', true)->first();
+        if (! $role || ($role->company_id !== null && (string) $role->company_id !== (string) $invitation->company_id)) {
+            throw new InvitationException('El rol no está disponible para esta empresa.');
+        }
+
+        $invitation->forceFill(['role_id' => $role->id])->save();
+
+        return $invitation->load('role:id,name');
+    }
+
+    public function invitationUrl(string $plainToken): string
+    {
+        return rtrim((string) config('app.frontend_url'), '/').'/invite/'.urlencode($plainToken);
+    }
+
+    private function send(CompanyInvitation $invitation): void
+    {
+        Mail::to($invitation->email)->send(new CompanyInvitationMail(
+            $this->invitationUrl((string) $invitation->invitation_token),
+            (string) $invitation->company->name,
+            (string) $invitation->role->name,
+            (int) config('auth.invitation_ttl_hours', 72),
+        ));
+        $invitation->forceFill(['sent_at' => now()])->save();
     }
 
     public function resolve(string $plainToken): CompanyInvitation

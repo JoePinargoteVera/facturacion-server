@@ -16,7 +16,7 @@ class CustomerPortalVerificationMail extends Mailable
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Acceso seguro a sus comprobantes electrónicos');
+        return new Envelope(subject: 'Confirma tu cuenta del portal de clientes');
     }
 
     public function content(): Content

@@ -30,7 +30,7 @@ class ProductPrice extends Model
     ];
 
     protected $casts = [
-        'price' => 'decimal:2',
+        'price' => 'decimal:6',
         'active' => 'boolean',
         'starts_at' => 'datetime',
         'ends_at' => 'datetime',

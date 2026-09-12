@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Http\Resources\ReceivableResource;
+use App\Models\Partner;
 use App\Models\Payment;
 use App\Models\Receivable;
 use Carbon\CarbonImmutable;
@@ -44,6 +45,7 @@ final readonly class AgingReportService
         $credits = Payment::query()
             ->where('company_id', $companyId)
             ->where('entry_type', 'receipt')
+            ->whereNull('document_id')
             ->whereDoesntHave('reversal')
             ->when($partnerId, fn ($query) => $query->where('partner_id', $partnerId))
             ->with('partner:id,name,identification')
@@ -73,6 +75,19 @@ final readonly class AgingReportService
             ],
             'receivables' => ReceivableResource::collection($receivables)->resolve(),
             'credits' => $credits,
+            'customers' => Partner::query()
+                ->where('company_id', $companyId)
+                ->where('active', true)
+                ->where(fn ($query) => $query
+                    ->where('type', 'customer')
+                    ->orWhereHas('roles', fn ($roles) => $roles->where('role', 'customer')))
+                ->orderBy('name')
+                ->get(['id', 'name', 'identification'])
+                ->map(fn (Partner $partner): array => [
+                    'id' => $partner->id,
+                    'name' => $partner->name,
+                    'identification' => $partner->identification,
+                ])->values(),
         ];
     }
 

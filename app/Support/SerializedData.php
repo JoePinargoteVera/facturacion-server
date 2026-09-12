@@ -12,6 +12,8 @@ use App\Models\Partner;
 use App\Models\Product;
 use App\Models\Sequence;
 use App\Models\Tax;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 
 class SerializedData
 {
@@ -80,17 +82,89 @@ class SerializedData
             'category_id' => $product->category_id,
             'category_name' => $product->category?->name,
             'type' => $product->type,
+            'base_unit_id' => $product->base_unit_id,
+            'base_unit' => $product->baseUnit ? [
+                'id' => $product->baseUnit->id,
+                'code' => $product->baseUnit->code,
+                'name' => $product->baseUnit->name,
+                'symbol' => $product->baseUnit->symbol,
+                'dimension' => $product->baseUnit->dimension,
+                'decimal_precision' => (int) $product->baseUnit->decimal_precision,
+            ] : null,
+            'track_inventory' => (bool) $product->track_inventory,
+            'allow_fractional_quantity' => (bool) $product->allow_fractional_quantity,
+            'track_batches' => (bool) $product->track_batches,
+            'track_expiration' => (bool) $product->track_expiration,
+            'track_serial_numbers' => (bool) $product->track_serial_numbers,
             'active' => (bool) $product->active,
             'default_discount_percent' => $product->default_discount_percent !== null
                 ? (float) $product->default_discount_percent
                 : null,
             'tax_id' => $product->tax_id,
             'tax_included' => (bool) $product->tax_included,
-            'price' => $product->latestPrice?->price !== null ? (float) $product->latestPrice->price : null,
-            'cost' => $product->latestCost?->cost !== null ? (float) $product->latestCost->cost : null,
+            'price' => $product->latestPrice?->price !== null ? (string) $product->latestPrice->price : null,
+            'cost' => $product->latestCost?->cost !== null ? (string) $product->latestCost->cost : null,
             'currency' => $product->latestPrice?->currency,
+            'images' => $product->images->map(fn ($image) => [
+                'id' => $image->id,
+                'url' => $image->url,
+                'alt_text' => $image->alt_text,
+                'is_primary' => (bool) $image->is_primary,
+                'sort_order' => (int) $image->sort_order,
+            ])->values()->all(),
             'created_at' => optional($product->created_at)->toDateTimeString(),
             'updated_at' => optional($product->updated_at)->toDateTimeString(),
+        ];
+    }
+
+    public static function serializeProductForSale(Product $product): array
+    {
+        $stock = BigDecimal::of((string) ($product->stock_total ?? 0))->toScale(6, RoundingMode::HalfUp);
+        $reserved = BigDecimal::of((string) ($product->reserved_stock_total ?? 0))->toScale(6, RoundingMode::HalfUp);
+        $available = $stock->minus($reserved);
+        if ($available->isNegative()) {
+            $available = BigDecimal::zero()->toScale(6);
+        }
+
+        return [
+            'id' => $product->id,
+            'company_id' => $product->company_id,
+            'name' => $product->name,
+            'description' => $product->description,
+            'sku' => $product->sku,
+            'barcode' => $product->barcode,
+            'type' => $product->type,
+            'active' => (bool) $product->active,
+            'base_unit_id' => $product->base_unit_id,
+            'base_unit' => $product->baseUnit ? [
+                'id' => $product->baseUnit->id,
+                'code' => $product->baseUnit->code,
+                'name' => $product->baseUnit->name,
+                'symbol' => $product->baseUnit->symbol,
+                'dimension' => $product->baseUnit->dimension,
+                'decimal_precision' => (int) $product->baseUnit->decimal_precision,
+            ] : null,
+            'track_inventory' => $product->tracksInventory(),
+            'allow_fractional_quantity' => (bool) $product->allow_fractional_quantity,
+            'track_batches' => (bool) $product->track_batches,
+            'track_expiration' => (bool) $product->track_expiration,
+            'track_serial_numbers' => (bool) $product->track_serial_numbers,
+            'price' => $product->latestPrice?->price !== null ? (string) $product->latestPrice->price : null,
+            'currency' => $product->latestPrice?->currency ?? 'USD',
+            'tax_id' => $product->tax_id,
+            'tax_included' => (bool) $product->tax_included,
+            'tax' => $product->tax ? [
+                'id' => $product->tax->id,
+                'name' => $product->tax->name,
+                'percentage' => (string) $product->tax->percentage,
+                'sri_code' => $product->tax->sri_code,
+            ] : null,
+            'available_stock' => $product->tracksInventory() ? (string) $available : null,
+            'primary_image' => $product->images->first() ? [
+                'id' => $product->images->first()->id,
+                'url' => $product->images->first()->url,
+                'alt_text' => $product->images->first()->alt_text,
+            ] : null,
         ];
     }
 
@@ -170,11 +244,26 @@ class SerializedData
             'paid_amount' => (float) ($document->paid_amount ?? 0),
             'balance' => (float) ($document->balance ?? $document->total),
             'payment_status' => $document->payment_status ?? 'unpaid',
+            'cash_register_id' => $document->cash_register_id,
+            'cash_session_id' => $document->cash_session_id,
+            'warehouse_id' => $document->warehouse_id,
+            'is_pos' => (bool) $document->is_pos,
+            'pos_status' => $document->pos_status,
+            'pos_reference' => $document->pos_reference,
+            'parked_at' => optional($document->parked_at)->toDateTimeString(),
             'sri_authorization_date' => optional($document->sri_authorization_date)->toDateTimeString(),
             'issued_at' => optional($document->issued_at)->toDateTimeString(),
             'inventory_applied_at' => optional($document->inventory_applied_at)->toDateTimeString(),
             'inventory_reversed_at' => optional($document->inventory_reversed_at)->toDateTimeString(),
             'issued_by' => $document->issued_by,
+            'seller' => $document->relationLoaded('issuedBy') && $document->issuedBy ? [
+                'id' => $document->issuedBy->id,
+                'name' => $document->issuedBy->name,
+                'email' => $document->issuedBy->email,
+            ] : null,
+            'transaction_at' => $document->relationLoaded('payments') && $document->payments->isNotEmpty()
+                ? optional($document->payments->min('payment_date'))->toDateTimeString()
+                : optional($document->issued_at ?? $document->created_at)->toDateTimeString(),
             'cancelled_at' => optional($document->cancelled_at)->toDateTimeString(),
             'cancelled_by' => $document->cancelled_by,
             'cancellation_reason' => $document->cancellation_reason,
@@ -193,13 +282,18 @@ class SerializedData
             'company' => $document->company ? [
                 'id' => $document->company->id,
                 'name' => $document->company->name,
+                'trade_name' => $document->company->trade_name,
                 'ruc' => $document->company->ruc,
+                'address' => $document->company->address,
+                'phone' => $document->company->phone,
+                'email' => $document->company->email,
                 'environment' => $document->company->environment,
             ] : null,
             'partner' => $document->partner ? [
                 'id' => $document->partner->id,
                 'name' => $document->partner->name,
                 'email' => $document->partner->email,
+                'phone' => $document->partner->phone,
                 'address' => $document->partner->address,
                 'identification_type' => $document->partner->identification_type,
                 'identification' => $document->partner->identification,
@@ -252,6 +346,24 @@ class SerializedData
                     'status' => $receivable->status,
                 ])->values()->all()
                 : [],
+            'payments' => $document->relationLoaded('payments')
+                ? $document->payments->where('entry_type', 'receipt')->map(fn ($payment) => [
+                    'id' => $payment->id,
+                    'batch_id' => $payment->batch_id,
+                    'method' => $payment->method,
+                    'payment_method' => $payment->paymentMethod ? [
+                        'id' => $payment->paymentMethod->id,
+                        'name' => $payment->paymentMethod->name,
+                        'type' => $payment->paymentMethod->type,
+                        'affects_cash' => (bool) $payment->paymentMethod->affects_cash,
+                    ] : null,
+                    'amount' => (float) $payment->amount,
+                    'received_amount' => $payment->received_amount !== null ? (float) $payment->received_amount : null,
+                    'change_amount' => (float) ($payment->change_amount ?? 0),
+                    'reference' => $payment->reference,
+                    'payment_date' => optional($payment->payment_date)->toDateTimeString(),
+                ])->values()->all()
+                : [],
             'created_at' => optional($document->created_at)->toDateTimeString(),
             'updated_at' => optional($document->updated_at)->toDateTimeString(),
         ];
@@ -272,19 +384,31 @@ class SerializedData
             ->limit(10)
             ->get();
 
-        $stock = (int) $inventoryRows->sum('stock');
-        $reservedStock = (int) $inventoryRows->sum('reserved_stock');
-        $inventoryValue = round((float) $inventoryRows->sum('inventory_value'), 2);
+        $stock = $inventoryRows->reduce(
+            fn (BigDecimal $total, Inventory $row): BigDecimal => $total->plus((string) $row->stock),
+            BigDecimal::zero()->toScale(6),
+        );
+        $reservedStock = $inventoryRows->reduce(
+            fn (BigDecimal $total, Inventory $row): BigDecimal => $total->plus((string) $row->reserved_stock),
+            BigDecimal::zero()->toScale(6),
+        );
+        $available = $stock->minus($reservedStock);
+        if ($available->isNegative()) {
+            $available = BigDecimal::zero()->toScale(6);
+        }
+        $inventoryValue = BigDecimal::of((string) $inventoryRows->sum('inventory_value'))->toScale(2, RoundingMode::HalfUp);
         $minStock = $inventoryRows->pluck('min_stock')->filter(fn ($value) => $value !== null)->min();
 
         return [
             'summary' => [
-                'stock' => $stock,
-                'reserved_stock' => $reservedStock,
-                'available_stock' => max(0, $stock - $reservedStock),
-                'min_stock' => $minStock !== null ? (int) $minStock : null,
-                'average_unit_cost' => $stock > 0 ? round($inventoryValue / $stock, 6) : 0.0,
-                'inventory_value' => $inventoryValue,
+                'stock' => (string) $stock,
+                'reserved_stock' => (string) $reservedStock,
+                'available_stock' => (string) $available,
+                'min_stock' => $minStock !== null ? (string) BigDecimal::of((string) $minStock)->toScale(6) : null,
+                'average_unit_cost' => $stock->isPositive()
+                    ? (string) $inventoryValue->dividedBy($stock, 6, RoundingMode::HalfUp)
+                    : '0.000000',
+                'inventory_value' => (string) $inventoryValue,
                 'cost_is_estimated' => $inventoryRows->contains(fn (Inventory $row): bool => (bool) $row->cost_is_estimated),
                 'rows' => $inventoryRows
                     ->map(fn (Inventory $inventory) => self::serializeInventory($inventory))
@@ -298,17 +422,24 @@ class SerializedData
 
     public static function serializeInventory(Inventory $inventory): array
     {
+        $stock = BigDecimal::of((string) $inventory->stock)->toScale(6);
+        $reserved = BigDecimal::of((string) $inventory->reserved_stock)->toScale(6);
+        $available = $stock->minus($reserved);
+        if ($available->isNegative()) {
+            $available = BigDecimal::zero()->toScale(6);
+        }
+
         return [
             'id' => $inventory->id,
             'product_id' => $inventory->product_id,
             'warehouse_id' => $inventory->warehouse_id,
             'warehouse_name' => $inventory->warehouse?->name ?? null,
-            'stock' => (int) $inventory->stock,
-            'reserved_stock' => (int) $inventory->reserved_stock,
-            'available_stock' => max(0, (int) $inventory->stock - (int) $inventory->reserved_stock),
-            'min_stock' => $inventory->min_stock !== null ? (int) $inventory->min_stock : null,
-            'average_unit_cost' => (float) $inventory->average_unit_cost,
-            'inventory_value' => (float) $inventory->inventory_value,
+            'stock' => (string) $stock,
+            'reserved_stock' => (string) $reserved,
+            'available_stock' => (string) $available,
+            'min_stock' => $inventory->min_stock !== null ? (string) BigDecimal::of((string) $inventory->min_stock)->toScale(6) : null,
+            'average_unit_cost' => (string) BigDecimal::of((string) $inventory->average_unit_cost)->toScale(6),
+            'inventory_value' => (string) BigDecimal::of((string) $inventory->inventory_value)->toScale(2),
             'cost_is_estimated' => (bool) $inventory->cost_is_estimated,
             'cost_calculated_at' => optional($inventory->cost_calculated_at)->toDateTimeString(),
         ];
@@ -322,11 +453,11 @@ class SerializedData
             'warehouse_id' => $movement->warehouse_id,
             'warehouse_name' => $movement->warehouse?->name ?? null,
             'type' => $movement->type,
-            'quantity' => (float) $movement->quantity,
-            'quantity_before' => $movement->quantity_before,
-            'quantity_after' => $movement->quantity_after,
-            'unit_cost' => $movement->unit_cost !== null ? (float) $movement->unit_cost : null,
-            'cost_total' => $movement->cost_total !== null ? (float) $movement->cost_total : null,
+            'quantity' => (string) $movement->quantity,
+            'quantity_before' => (string) $movement->quantity_before,
+            'quantity_after' => (string) $movement->quantity_after,
+            'unit_cost' => $movement->unit_cost !== null ? (string) $movement->unit_cost : null,
+            'cost_total' => $movement->cost_total !== null ? (string) $movement->cost_total : null,
             'cost_source' => $movement->cost_source,
             'cost_is_estimated' => (bool) $movement->cost_is_estimated,
             'batch' => $movement->batch,

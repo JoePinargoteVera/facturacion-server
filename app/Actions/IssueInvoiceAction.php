@@ -80,7 +80,11 @@ class IssueInvoiceAction
             if ($requiresNumbering) {
                 $numberData = $this->invoiceService->reserveInvoiceNumberData((string) $document->company_id);
 
-                $document->number = $numberData['sequential'];
+                $document->number = implode('-', [
+                    $numberData['establishment'],
+                    $numberData['emission_point'],
+                    $numberData['sequential'],
+                ]);
                 $document->establishment = $numberData['establishment'];
                 $document->emission_point = $numberData['emission_point'];
                 $document->access_key = $this->invoiceService->generateAccessKey(
@@ -172,16 +176,11 @@ class IssueInvoiceAction
     {
         foreach ($document->items as $item) {
             $product = $item->product;
-            if (! $product || $product->type !== 'product') {
+            if (! $product || ! $product->tracksInventory()) {
                 continue;
             }
 
-            $quantity = (int) round((float) $item->quantity);
-            if ($quantity <= 0) {
-                continue;
-            }
-
-            $cost = $this->costingService->issue($product, $quantity, null, [
+            $cost = $this->costingService->issue($product, $item->quantity, $document->warehouse_id, [
                 'reason' => 'Venta por factura',
                 'reference_id' => $document->id,
                 'reference_type' => Document::class,

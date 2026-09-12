@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class CustomerPortalSession extends Model
 {
@@ -18,6 +19,7 @@ class CustomerPortalSession extends Model
     protected $hidden = [
         'verification_token_hash',
         'access_token_hash',
+        'refresh_token_hash',
     ];
 
     protected function casts(): array
@@ -27,6 +29,12 @@ class CustomerPortalSession extends Model
             'verified_at' => 'datetime',
             'session_expires_at' => 'datetime',
             'last_used_at' => 'datetime',
+            'refresh_expires_at' => 'datetime',
         ];
+    }
+
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(CustomerPortalAccount::class, 'customer_portal_account_id');
     }
 }

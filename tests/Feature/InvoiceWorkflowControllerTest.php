@@ -1212,6 +1212,7 @@ function buildInvoiceContext(): array
         'description' => 'Servicio de prueba',
         'sku' => 'SERV-001',
         'type' => 'service',
+        'allow_fractional_quantity' => true,
         'tax_id' => $tax->id,
         'active' => true,
     ]);

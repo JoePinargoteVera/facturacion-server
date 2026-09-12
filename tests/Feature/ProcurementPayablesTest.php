@@ -77,10 +77,10 @@ it('expone el inventario real filtrado y aislado por empresa', function (): void
         ->assertOk()
         ->assertJsonCount(1, 'data.rows')
         ->assertJsonPath('data.rows.0.product_id', $context['product']->id)
-        ->assertJsonPath('data.rows.0.available_stock', 5)
+        ->assertJsonPath('data.rows.0.available_stock', '5.000000')
         ->assertJsonPath('data.rows.0.status', 'low')
-        ->assertJsonPath('data.summary.stock', 7)
-        ->assertJsonPath('data.summary.inventory_value', 31.5)
+        ->assertJsonPath('data.summary.stock', '7')
+        ->assertJsonPath('data.summary.inventory_value', '31.5')
         ->assertJsonCount(1, 'data.warehouses')
         ->assertJsonPath('data.pagination.total', 1);
 });
@@ -220,7 +220,7 @@ it('rechaza un proveedor inactivo aunque conserve el rol de proveedor', function
         ->assertUnprocessable();
 });
 
-it('acepta costos decimales y rechaza cantidades fraccionarias en compras', function (): void {
+it('acepta costos decimales y gobierna cantidades fraccionarias por producto', function (): void {
     $context = procurementContext();
     $supplier = procurementSupplier($context['company']->id);
     $headers = procurementHeaders($context['company']->id);
@@ -240,12 +240,32 @@ it('acepta costos decimales y rechaza cantidades fraccionarias en compras', func
 
     $response = $this->withHeaders($headers)
         ->postJson('/api/purchases', $payload)
-        ->assertUnprocessable()
-        ->assertJsonPath('message', 'Error de validacion');
+        ->assertConflict();
 
-    expect($response->json('error')['items.0.quantity'] ?? null)->toContain(
-        'La cantidad de cada línea debe ser un número entero.',
-    );
+    expect($response->json('message'))->toContain('debe ser entera');
+
+    $context['product']->forceFill(['allow_fractional_quantity' => true])->save();
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload['number'] = 'FAC-FRACCIONARIA-PERMITIDA';
+    $fractionalPurchase = $this->withHeaders($headers)
+        ->postJson('/api/purchases', $payload)
+        ->assertCreated()
+        ->assertJsonPath('data.items.0.quantity', 1.5);
+
+    $fractionalPurchaseId = (string) $fractionalPurchase->json('data.id');
+    $fractionalItemId = (string) $fractionalPurchase->json('data.items.0.id');
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $this->withHeaders($headers)->postJson("/api/purchases/{$fractionalPurchaseId}/receive", [])->assertOk();
+    expect((float) Inventory::query()->where('product_id', $context['product']->id)->sum('stock'))->toBe(1.5);
+
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $this->withHeaders($headers)->postJson("/api/purchases/{$fractionalPurchaseId}/returns", [
+        'number' => 'DEV-FRACCIONARIA',
+        'return_date' => today()->toDateString(),
+        'reason' => 'Devolución parcial fraccionaria.',
+        'items' => [['purchase_item_id' => $fractionalItemId, 'quantity' => '0.25']],
+    ])->assertCreated();
+    expect((float) Inventory::query()->where('product_id', $context['product']->id)->sum('stock'))->toBe(1.25);
 });
 
 function procurementContext(): array

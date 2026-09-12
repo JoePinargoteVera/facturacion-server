@@ -42,6 +42,8 @@ class Document extends Model
         'issued_at' => 'datetime',
         'cancelled_at' => 'datetime',
         'is_final_consumer' => 'boolean',
+        'is_pos' => 'boolean',
+        'parked_at' => 'immutable_datetime',
         'discount_total' => 'decimal:2',
         'subtotal' => 'decimal:2',
         'tax_total' => 'decimal:2',
@@ -70,6 +72,11 @@ class Document extends Model
         return $this->belongsTo(PaymentTerm::class);
     }
 
+    public function issuedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'issued_by');
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(DocumentItem::class);
@@ -78,6 +85,21 @@ class Document extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    public function cashRegister(): BelongsTo
+    {
+        return $this->belongsTo(CashRegister::class);
+    }
+
+    public function cashSession(): BelongsTo
+    {
+        return $this->belongsTo(CashSession::class);
+    }
+
+    public function warehouse(): BelongsTo
+    {
+        return $this->belongsTo(Warehouse::class);
     }
 
     public function receivables(): HasMany
@@ -98,5 +120,15 @@ class Document extends Model
     public function emailDeliveries(): HasMany
     {
         return $this->hasMany(InvoiceEmailDelivery::class);
+    }
+
+    public function printEvents(): HasMany
+    {
+        return $this->hasMany(DocumentPrintEvent::class);
+    }
+
+    public function posRefunds(): HasMany
+    {
+        return $this->hasMany(PosRefund::class);
     }
 }

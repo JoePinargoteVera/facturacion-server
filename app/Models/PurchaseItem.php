@@ -20,7 +20,7 @@ final class PurchaseItem extends Model
     protected $guarded = [];
 
     protected $casts = [
-        'quantity' => 'decimal:4', 'returned_quantity' => 'decimal:4', 'unit_cost' => 'decimal:6',
+        'quantity' => 'decimal:6', 'returned_quantity' => 'decimal:6', 'unit_cost' => 'decimal:6',
         'discount' => 'decimal:2', 'tax_rate' => 'decimal:4', 'subtotal' => 'decimal:2',
         'tax_total' => 'decimal:2', 'total' => 'decimal:2',
     ];

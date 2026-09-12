@@ -56,7 +56,21 @@ final class PurchaseResource extends JsonResource
                 'subtotal' => (float) $item->subtotal,
                 'tax_total' => (float) $item->tax_total,
                 'total' => (float) $item->total,
-                'product' => $item->product ? ['id' => $item->product->id, 'name' => $item->product->name, 'type' => $item->product->type] : null,
+                'product' => $item->product ? [
+                    'id' => $item->product->id,
+                    'name' => $item->product->name,
+                    'type' => $item->product->type,
+                    'base_unit_id' => $item->product->base_unit_id,
+                    'base_unit' => $item->product->baseUnit ? [
+                        'id' => $item->product->baseUnit->id,
+                        'code' => $item->product->baseUnit->code,
+                        'name' => $item->product->baseUnit->name,
+                        'symbol' => $item->product->baseUnit->symbol,
+                        'decimal_precision' => (int) $item->product->baseUnit->decimal_precision,
+                    ] : null,
+                    'track_inventory' => (bool) $item->product->track_inventory,
+                    'allow_fractional_quantity' => (bool) $item->product->allow_fractional_quantity,
+                ] : null,
                 'tax' => $item->tax ? ['id' => $item->tax->id, 'name' => $item->tax->name, 'percentage' => (float) $item->tax->percentage] : null,
             ])->values()),
             'attachments' => $this->whenLoaded('attachments', fn () => $this->attachments->map(fn ($attachment) => [

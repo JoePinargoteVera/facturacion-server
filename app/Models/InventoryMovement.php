@@ -39,9 +39,9 @@ class InventoryMovement extends Model
     ];
 
     protected $casts = [
-        'quantity' => 'decimal:2',
-        'quantity_before' => 'integer',
-        'quantity_after' => 'integer',
+        'quantity' => 'decimal:6',
+        'quantity_before' => 'decimal:6',
+        'quantity_after' => 'decimal:6',
         'unit_cost' => 'decimal:6',
         'cost_total' => 'decimal:2',
         'cost_is_estimated' => 'boolean',

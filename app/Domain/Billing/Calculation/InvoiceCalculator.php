@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace App\Domain\Billing\Calculation;
 
+use App\Domain\Tax\TaxCalculator;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
+use InvalidArgumentException;
 
 final class InvoiceCalculator
 {
     private const MAX_DOCUMENT_TOTAL = '9999999999999999.99';
+
+    public function __construct(private readonly TaxCalculator $taxes) {}
 
     /**
      * @param  list<array<string, mixed>>  $items
@@ -90,8 +94,8 @@ final class InvoiceCalculator
             $quantity = $this->decimal($item['quantity'] ?? null)->toScale(6, RoundingMode::HalfUp);
             $sourceUnitPrice = $this->decimal($item['unit_price'] ?? null)->toScale(6, RoundingMode::HalfUp);
             $sourceDiscount = $this->money($item['discount'] ?? '0');
-            $taxRate = $this->decimal($item['tax_rate'] ?? '0')->toScale(4, RoundingMode::HalfUp);
-        } catch (MathException) {
+            $taxRate = $this->taxes->rate($item['tax_rate'] ?? '0');
+        } catch (MathException|InvalidArgumentException) {
             throw new BillingCalculationException('La linea '.($index + 1).' contiene un valor decimal invalido.');
         }
 
@@ -101,10 +105,6 @@ final class InvoiceCalculator
 
         if ($sourceUnitPrice->isNegative() || $sourceDiscount->isNegative()) {
             throw new BillingCalculationException('Los importes de la linea '.($index + 1).' no pueden ser negativos.');
-        }
-
-        if ($taxRate->isNegative() || $taxRate->isGreaterThan('100')) {
-            throw new BillingCalculationException('La tasa tributaria de la linea '.($index + 1).' no es valida.');
         }
 
         $sourceGross = $this->money($quantity->multipliedBy($sourceUnitPrice));
@@ -133,9 +133,7 @@ final class InvoiceCalculator
             $normalizedGross = $sourceGross;
             $discount = $sourceDiscount;
             $lineSubtotal = $normalizedGross->minus($discount)->toScale(2, RoundingMode::HalfUp);
-            $lineTax = $this->money(
-                $lineSubtotal->multipliedBy($taxRate)->dividedBy('100', 8, RoundingMode::HalfUp),
-            );
+            $lineTax = $this->taxes->exclusiveAmount($lineSubtotal, $taxRate);
             $lineTotal = $lineSubtotal->plus($lineTax)->toScale(2, RoundingMode::HalfUp);
         }
 

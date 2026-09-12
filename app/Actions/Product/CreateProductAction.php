@@ -23,6 +23,12 @@ class CreateProductAction
                 'barcode' => $data['barcode'] ?? null,
                 'category_id' => $data['category_id'] ?? null,
                 'type' => $data['type'] ?? 'product',
+                'base_unit_id' => $data['base_unit_id'],
+                'track_inventory' => $data['track_inventory'],
+                'allow_fractional_quantity' => $data['allow_fractional_quantity'] ?? false,
+                'track_batches' => $data['track_batches'] ?? false,
+                'track_expiration' => $data['track_expiration'] ?? false,
+                'track_serial_numbers' => $data['track_serial_numbers'] ?? false,
                 'active' => $data['active'] ?? true,
                 'default_discount_percent' => $data['default_discount_percent'] ?? null,
                 'tax_id' => $data['tax_id'] ?? null,
@@ -52,7 +58,7 @@ class CreateProductAction
                 ]);
             }
 
-            return $product->fresh(['category:id,name', 'tax:id,name,percentage,sri_code', 'latestPrice', 'latestCost']);
+            return $product->fresh(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost']);
         });
     }
 }

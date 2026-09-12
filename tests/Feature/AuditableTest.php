@@ -2,6 +2,7 @@
 
 use App\Models\AuditLog;
 use App\Models\Company;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -45,4 +46,19 @@ it('no registra auditoria cuando solo cambia updated_at', function () {
 
     expect($initialCount)->toBe(1);
     expect($finalCount)->toBe(1);
+});
+
+it('resuelve el nombre del usuario responsable de un evento', function () {
+    $company = Company::factory()->create();
+    $user = User::factory()->create(['company_id' => $company->id, 'name' => 'Responsable Auditoría']);
+    $log = AuditLog::query()->create([
+        'user_id' => $user->id,
+        'action' => 'updated',
+        'table_name' => 'companies',
+        'record_id' => $company->id,
+        'old_data' => ['name' => 'Anterior'],
+        'new_data' => ['name' => 'Actual'],
+    ]);
+
+    expect($log->load('user')->user?->name)->toBe('Responsable Auditoría');
 });

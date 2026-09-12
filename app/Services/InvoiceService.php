@@ -178,11 +178,11 @@ class InvoiceService
 
     private function extractSequentialNumber(string $number): ?int
     {
-        if (preg_match('/^\d{1,9}$/', $number) !== 1) {
+        if (preg_match('/(?:^|-)\d{1,9}$/', $number, $matches) !== 1) {
             return null;
         }
 
-        return (int) $number;
+        return (int) ltrim($matches[0], '-');
     }
 
     private function resolveEnvironmentCode(Company $company): string

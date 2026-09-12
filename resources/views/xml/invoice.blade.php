@@ -20,7 +20,7 @@
     <codDoc>01</codDoc>
     <estab>{{ $establishment }}</estab>
     <ptoEmi>{{ $emissionPoint }}</ptoEmi>
-    <secuencial>{{ str_pad((string) $doc->number, 9, '0', STR_PAD_LEFT) }}</secuencial>
+    <secuencial>{{ str_pad((string) preg_replace('/^.*-/', '', (string) $doc->number), 9, '0', STR_PAD_LEFT) }}</secuencial>
     <dirMatriz>{{ $doc->company->address ?: 'NO DEFINIDA' }}</dirMatriz>
   </infoTributaria>
   <infoFactura>

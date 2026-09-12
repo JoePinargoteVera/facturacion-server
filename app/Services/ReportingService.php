@@ -14,6 +14,7 @@ use App\Models\Inventory;
 use App\Models\Partner;
 use App\Models\Payable;
 use App\Models\Payment;
+use App\Models\PosRefund;
 use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\PurchaseReturn;
@@ -57,6 +58,8 @@ final readonly class ReportingService
                     'customer' => 'Aplica a ventas, cobros y cuentas por cobrar.',
                     'supplier' => 'Aplica a compras, gastos y cuentas por pagar.',
                     'payment_method' => 'Aplica a cobros y pagos realizados; no cambia el devengo.',
+                    'user' => 'Emisor en ventas e incidencias; responsable del registro en cobros y gastos. No filtra compras, stock ni clientes registrados.',
+                    'warehouse' => 'Aplica al almacén de la venta, a compras y a stock. No atribuye cobros a almacenes.',
                 ],
             ],
             'summary' => [
@@ -72,7 +75,11 @@ final readonly class ReportingService
                 'gross_margin_percent' => $this->metric('Margen porcentual', $grossMargin, $previousGrossMargin, 'management_estimate', 'percent', 'Margen bruto dividido para ingreso neto sin impuestos.'),
                 'sales_count' => $this->metric('Número de ventas', $current['sales_count'], $previous['sales_count'], 'operational', 'count', 'Facturas y notas de débito autorizadas del período.'),
                 'average_ticket' => $this->metric('Ticket promedio', $current['average_ticket'], $previous['average_ticket'], 'operational', 'currency', 'Vendido dividido para el número de ventas.'),
+                'tax' => $this->metric('Impuestos de ventas', $current['tax'], $previous['tax'], 'financial', 'currency', 'Impuesto registrado por línea, neto de notas de crédito; no es una declaración tributaria.'),
+                'returns' => $this->metric('Notas de crédito', $current['returns'], $previous['returns'], 'financial', 'currency', 'Valor autorizado de notas de crédito; puede incluir ajustes además de devoluciones.'),
+                'new_customers' => $this->metric('Clientes registrados', $current['new_customers'], $previous['new_customers'], 'operational', 'count', 'Clientes creados en el período; no equivale a primeras compras.'),
             ],
+            'details' => $current['details'],
             'series' => array_values($current['series']),
             'rankings' => [
                 'products' => $this->rankWithPrevious($current['products'], $previous['products'], 'revenue'),
@@ -104,15 +111,29 @@ final readonly class ReportingService
     public function dashboard(string $companyId, ReportingPeriod $period, array $filters): array
     {
         $report = $this->report($companyId, $period, $filters);
+        $operation = $this->posOperation($companyId, $period->from, $period->to, $period);
+        $previous = $this->posOperation($companyId, $period->previousFrom, $period->previousTo, $period);
 
         return [
+            'operation' => [
+                'sales' => $this->metric('Ventas POS realizadas', $operation['sales'], $previous['sales'], 'operational', 'currency', 'Ventas completadas en caja, aunque su autorización SRI siga en proceso. Antes de devoluciones.'),
+                'count' => $this->metric('Ventas POS', $operation['count'], $previous['count'], 'operational', 'count', 'Operaciones completadas; excluye suspendidas, borradores y canceladas.'),
+                'refunds' => $this->metric('Devoluciones POS', $operation['refunds'], $previous['refunds'], 'operational', 'currency', 'Devoluciones procesadas por fecha de devolución. No se suman a notas de crédito para evitar duplicarlas.'),
+                'products' => $operation['products'],
+            ],
             'meta' => $report['meta'],
             'summary' => $report['summary'],
+            'details' => $report['details'],
             'series' => $report['series'],
             'highlights' => [
                 'products' => array_slice($report['rankings']['products'], 0, 5),
                 'customers' => array_slice($report['rankings']['customers'], 0, 5),
                 'expense_categories' => array_slice($report['rankings']['expense_categories'], 0, 5),
+                'users' => array_slice($report['rankings']['sales_by_user'], 0, 5),
+                'payment_methods' => collect($report['details']['customer_payments'])
+                    ->groupBy('method')->map(fn (Collection $rows, string $method): array => [
+                        'method' => $method, 'amount' => round((float) $rows->sum('amount'), 2), 'customers' => $rows->pluck('customer_id')->filter()->unique()->count(),
+                    ])->sortByDesc('amount')->take(5)->values()->all(),
             ],
             'attention' => [
                 'low_stock' => array_slice($report['attention']['low_stock'], 0, 8),
@@ -122,6 +143,33 @@ final readonly class ReportingService
                 'pending_documents' => $report['attention']['pending_documents'],
             ],
             'data_quality' => $report['data_quality'],
+        ];
+    }
+
+    /** Operational checkout activity is distinct from authorized fiscal revenue. */
+    private function posOperation(string $companyId, CarbonImmutable $from, CarbonImmutable $to, ReportingPeriod $period): array
+    {
+        $documents = Document::query()->where('company_id', $companyId)
+            ->where('is_pos', true)->where('pos_status', 'completed')->where('status', '!=', 'cancelled')
+            ->whereBetween('issued_at', [$period->databaseStart($from), $period->databaseEnd($to)])
+            ->with('items.product:id,name')->get();
+        $products = [];
+        $sales = $this->zero();
+        foreach ($documents as $document) {
+            $sales = $sales->plus($this->money($document->total));
+            foreach ($document->items as $item) {
+                $key = (string) $item->product_id;
+                $products[$key] ??= ['id' => $key, 'name' => $item->product?->name ?? $item->description, 'amount' => $this->zero()];
+                $this->add($products[$key], 'amount', $item->subtotal);
+            }
+        }
+
+        return [
+            'sales' => $sales,
+            'count' => $documents->count(),
+            'refunds' => PosRefund::query()->where('company_id', $companyId)
+                ->whereBetween('processed_at', [$period->databaseStart($from), $period->databaseEnd($to)])->sum('total'),
+            'products' => array_slice($this->normalizeRows($products, 'amount'), 0, 5),
         ];
     }
 
@@ -146,6 +194,13 @@ final readonly class ReportingService
         $expensesTotal = $this->zero();
         $salesCount = 0;
         $estimatedCogsLines = 0;
+        $taxTotal = $this->zero();
+        $returnsTotal = $this->zero();
+        $productHistory = [];
+        $expenseHistory = [];
+        $expensesBySupplier = [];
+        $paymentsByCustomer = [];
+        $taxes = [];
 
         $itemFilter = function ($query) use ($filters): void {
             $query
@@ -161,11 +216,13 @@ final readonly class ReportingService
             ->whereDate('issue_date', '<=', $to->toDateString())
             ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->when($filters['user_id'] ?? null, fn (Builder $query, string $id) => $query->where('issued_by', $id))
+            ->when($filters['warehouse_id'] ?? null, fn (Builder $query, string $id) => $query->where('warehouse_id', $id))
             ->when(($filters['product_id'] ?? null) || ($filters['product_category_id'] ?? null), fn (Builder $query) => $query->whereHas('items', $itemFilter))
             ->with([
                 'items' => $itemFilter,
-                'items.product:id,company_id,name,sku,category_id,type',
+                'items.product:id,company_id,name,sku,category_id,type,base_unit_id',
                 'items.product.category:id,name',
+                'items.product.baseUnit',
                 'partner:id,name,identification',
             ])->get();
 
@@ -182,6 +239,25 @@ final readonly class ReportingService
                 $lineTotal = $this->signed($item->total ?? $item->subtotal, $sign);
                 $lineRevenue = $this->signed($item->subtotal, $sign);
                 $lineCogs = $this->signed($item->cost_total_snapshot ?? 0, $sign);
+                $lineTax = $this->signed($item->tax_amount ?? 0, $sign);
+                $taxTotal = $taxTotal->plus($lineTax);
+                $taxKey = (string) $item->tax_rate;
+                $taxes[$taxKey] ??= ['rate' => $taxKey, 'base' => $this->zero(), 'amount' => $this->zero()];
+                $this->add($taxes[$taxKey], 'base', $lineRevenue);
+                $this->add($taxes[$taxKey], 'amount', $lineTax);
+                if ($filters['product_id'] ?? null) {
+                    $key = $document->issue_date->toDateString();
+                    // Price/cost history uses sales only: a credit note is not a new sale price.
+                    if ($sign > 0) {
+                        $productHistory[$key] ??= ['date' => $key, 'units' => $this->zero(), 'revenue' => $this->zero(), 'cost' => $this->zero()];
+                        $this->add($productHistory[$key], 'units', $item->quantity, 6);
+                        $this->add($productHistory[$key], 'revenue', $lineRevenue);
+                        $this->add($productHistory[$key], 'cost', $lineCogs);
+                    }
+                }
+                if ($sign < 0) {
+                    $returnsTotal = $returnsTotal->minus($lineTotal);
+                }
                 $documentTotal = $documentTotal->plus($lineTotal);
                 $documentRevenue = $documentRevenue->plus($lineRevenue);
                 $documentCogs = $documentCogs->plus($lineCogs);
@@ -195,18 +271,31 @@ final readonly class ReportingService
                         'name' => $item->product->name,
                         'sku' => $item->product->sku,
                         'category' => $item->product->category?->name ?? 'Sin categoría',
+                        ...$this->unitIdentity($item->product),
                     ]);
                     $this->add($products[$key], 'units', $this->signed($item->quantity, $sign), 6);
                     $this->add($products[$key], 'revenue', $lineRevenue);
                     $this->add($products[$key], 'sales', $lineTotal);
                     $this->add($products[$key], 'cogs', $lineCogs);
+                    $this->add($products[$key], 'discounts', $this->signed($item->discount ?? 0, $sign));
+                    if ($sign < 0) {
+                        $this->add($products[$key], 'returns', $lineTotal->negated());
+                    }
                     $products[$key]['last_sale_date'] = max((string) ($products[$key]['last_sale_date'] ?? ''), $document->issue_date->toDateString());
                 }
 
-                $categoryKey = (string) ($item->product?->category_id ?? 'uncategorized');
+                $unit = $item->product?->baseUnit;
+                $dimension = $unit?->dimension ?? 'unit';
+                $unitCode = $unit?->code ?? 'unit';
+                $categoryKey = (string) ($item->product?->category_id ?? 'uncategorized').'|'.$dimension.'|'.$unitCode;
                 $salesCategories[$categoryKey] ??= $this->salesBucket([
-                    'id' => $item->product?->category_id,
+                    'id' => $categoryKey,
+                    'category_id' => $item->product?->category_id,
                     'name' => $item->product?->category?->name ?? 'Sin categoría',
+                    'unit_dimension' => $dimension,
+                    'unit_code' => $unitCode,
+                    'unit_symbol' => $unit?->symbol ?? 'u',
+                    'unit_name' => $unit?->name ?? 'Unidad',
                 ]);
                 $this->add($salesCategories[$categoryKey], 'units', $this->signed($item->quantity, $sign), 6);
                 $this->add($salesCategories[$categoryKey], 'revenue', $lineRevenue);
@@ -243,7 +332,7 @@ final readonly class ReportingService
             $users[$userKey]['sales_count'] += $sign > 0 ? 1 : 0;
         }
 
-        $collected = $this->paymentFlow($companyId, 'inbound', $from, $to, $period, $filters, $series);
+        $collected = $this->paymentFlow($companyId, 'inbound', $from, $to, $period, $filters, $series, $paymentsByCustomer);
 
         $expenses = Expense::query()->where('company_id', $companyId)
             ->where('status', '!=', 'cancelled')
@@ -251,10 +340,16 @@ final readonly class ReportingService
             ->whereDate('expense_date', '<=', $to->toDateString())
             ->when($filters['expense_category_id'] ?? null, fn (Builder $query, string $id) => $query->where('expense_category_id', $id))
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
+            ->when($filters['user_id'] ?? null, fn (Builder $query, string $id) => $query->where('created_by', $id))
             ->with(['category:id,name', 'partner:id,name'])
             ->get();
         foreach ($expenses as $expense) {
             $amount = $this->money($expense->total);
+            $expenseHistory[] = ['id' => $expense->id, 'date' => $expense->expense_date->toDateString(), 'supplier' => $expense->partner?->name ?? 'Sin proveedor', 'category' => $expense->category?->name ?? 'Sin categoría', 'description' => $expense->description, 'amount' => (float) $expense->total];
+            $supplierKey = (string) ($expense->partner_id ?? 'unassigned');
+            $expensesBySupplier[$supplierKey] ??= ['id' => $expense->partner_id, 'name' => $expense->partner?->name ?? 'Sin proveedor', 'amount' => $this->zero(), 'count' => 0];
+            $this->add($expensesBySupplier[$supplierKey], 'amount', $amount);
+            $expensesBySupplier[$supplierKey]['count']++;
             $expensesTotal = $expensesTotal->plus($amount);
             $date = $expense->expense_date->toDateString();
             $this->add($series[$date], 'expenses', $amount);
@@ -278,9 +373,30 @@ final readonly class ReportingService
         unset($point);
 
         $grossProfit = $netRevenue->minus($cogs);
+        ksort($productHistory);
+        foreach ($productHistory as &$point) {
+            $quantity = BigDecimal::of($point['units']);
+            $point['price'] = $quantity->isZero() ? 0 : BigDecimal::of($point['revenue'])->dividedBy($quantity, 6, RoundingMode::HalfUp)->toFloat();
+            $point['unit_cost'] = $quantity->isZero() ? 0 : BigDecimal::of($point['cost'])->dividedBy($quantity, 6, RoundingMode::HalfUp)->toFloat();
+            $point = $this->normalize($point);
+        }
+        unset($point);
 
         return [
             'sales' => $sales,
+            'tax' => $taxTotal,
+            'returns' => $returnsTotal,
+            'new_customers' => Partner::query()->where('company_id', $companyId)
+                ->whereHas('roles', fn (Builder $query) => $query->where('role', 'customer')->where('active', true))
+                ->whereBetween('created_at', [$period->databaseStart($from), $period->databaseEnd($to)])
+                ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->whereKey($id))->count(),
+            'details' => [
+                'taxes' => array_values(array_map($this->normalize(...), $taxes)),
+                'product_history' => array_values($productHistory),
+                'expense_history' => $expenseHistory,
+                'expenses_by_supplier' => $this->normalizeRows($expensesBySupplier, 'amount'),
+                'customer_payments' => array_values(array_map($this->normalize(...), $paymentsByCustomer)),
+            ],
             'net_revenue' => $netRevenue,
             'cogs' => $cogs,
             'gross_profit' => $grossProfit,
@@ -307,6 +423,7 @@ final readonly class ReportingService
         ReportingPeriod $period,
         array $filters,
         array &$series,
+        array &$breakdown = [],
     ): BigDecimal {
         $total = $this->zero();
         $payments = Payment::query()->where('company_id', $companyId)
@@ -318,11 +435,14 @@ final readonly class ReportingService
                 $direction === 'inbound' ? ($filters['customer_id'] ?? null) : ($filters['supplier_id'] ?? null),
                 fn (Builder $query, string $id) => $query->where('partner_id', $id),
             )
-            ->get(['amount', 'entry_type', 'payment_date']);
+            ->with('partner:id,name')->get(['partner_id', 'method', 'amount', 'entry_type', 'payment_date']);
 
         foreach ($payments as $payment) {
             $amount = $this->signed($payment->amount, $payment->entry_type === 'reversal' ? -1 : 1);
             $total = $total->plus($amount);
+            $key = $payment->partner_id.'|'.$payment->method;
+            $breakdown[$key] ??= ['customer_id' => $payment->partner_id, 'customer' => $payment->partner?->name ?? 'Consumidor final', 'method' => $payment->method, 'amount' => $this->zero()];
+            $this->add($breakdown[$key], 'amount', $amount);
             if ($direction === 'inbound') {
                 $date = $payment->payment_date->setTimezone($period->timezone)->toDateString();
                 if (isset($series[$date])) {
@@ -563,35 +683,39 @@ final readonly class ReportingService
             ->when($filters['warehouse_id'] ?? null, fn (Builder $query, string $id) => $query->where('warehouse_id', $id))
             ->when($filters['product_id'] ?? null, fn (Builder $query, string $id) => $query->where('product_id', $id))
             ->when($filters['product_category_id'] ?? null, fn (Builder $query, string $id) => $query->whereHas('product', fn (Builder $product) => $product->where('category_id', $id)))
-            ->with(['product:id,company_id,name,sku,category_id,type', 'warehouse:id,name'])
+            ->with(['product:id,company_id,name,sku,category_id,type,base_unit_id', 'product.baseUnit', 'warehouse:id,name'])
             ->get();
         $lowStock = [];
         $stockByProduct = [];
         foreach ($inventories as $inventory) {
-            $available = (int) $inventory->stock - (int) $inventory->reserved_stock;
-            if ((int) $inventory->min_stock > 0 && $available <= (int) $inventory->min_stock) {
+            $stock = BigDecimal::of((string) $inventory->stock)->toScale(6);
+            $reserved = BigDecimal::of((string) $inventory->reserved_stock)->toScale(6);
+            $available = $stock->minus($reserved);
+            $minimum = BigDecimal::of((string) ($inventory->min_stock ?? 0))->toScale(6);
+            if ($minimum->isPositive() && $available->isLessThanOrEqualTo($minimum)) {
                 $lowStock[] = [
                     'product_id' => $inventory->product_id,
                     'product_name' => $inventory->product?->name ?? 'Producto',
                     'sku' => $inventory->product?->sku,
                     'warehouse_id' => $inventory->warehouse_id,
                     'warehouse_name' => $inventory->warehouse?->name,
-                    'stock' => (int) $inventory->stock,
-                    'reserved_stock' => (int) $inventory->reserved_stock,
-                    'available_stock' => $available,
-                    'min_stock' => (int) $inventory->min_stock,
+                    'stock' => (string) $stock,
+                    'reserved_stock' => (string) $reserved,
+                    'available_stock' => (string) $available,
+                    'min_stock' => (string) $minimum,
+                    ...$this->unitIdentity($inventory->product),
                 ];
             }
-            $stockByProduct[$inventory->product_id] = ($stockByProduct[$inventory->product_id] ?? 0) + (int) $inventory->stock;
+            $stockByProduct[$inventory->product_id] = ($stockByProduct[$inventory->product_id] ?? BigDecimal::zero()->toScale(6))->plus($stock);
         }
-        usort($lowStock, fn (array $a, array $b): int => $a['available_stock'] <=> $b['available_stock']);
+        usort($lowStock, fn (array $a, array $b): int => BigDecimal::of($a['available_stock'])->compareTo($b['available_stock']));
 
         $periodProductMap = collect($periodProducts)->keyBy(fn (array $row) => (string) $row['id']);
         $threshold = $asOf->subDays((int) ($filters['inactive_days'] ?? 60));
         $immobilized = [];
         foreach ($stockByProduct as $productId => $stock) {
             $lastSale = $lastSales[$productId] ?? null;
-            if ($stock <= 0 || ($lastSale && ! CarbonImmutable::parse($lastSale)->isBefore($threshold))) {
+            if (! $stock->isPositive() || ($lastSale && ! CarbonImmutable::parse($lastSale)->isBefore($threshold))) {
                 continue;
             }
             $inventory = $inventories->firstWhere('product_id', $productId);
@@ -599,7 +723,8 @@ final readonly class ReportingService
                 'product_id' => $productId,
                 'product_name' => $inventory?->product?->name ?? 'Producto',
                 'sku' => $inventory?->product?->sku,
-                'stock' => $stock,
+                'stock' => (string) $stock,
+                ...$this->unitIdentity($inventory?->product),
                 'last_sale_date' => $lastSale,
                 'period_revenue' => (float) ($periodProductMap->get((string) $productId)['revenue'] ?? 0),
                 'reason' => $lastSale ? 'Sin ventas recientes' : 'Sin ventas históricas',
@@ -607,6 +732,21 @@ final readonly class ReportingService
         }
 
         return ['low_stock' => $lowStock, 'immobilized_stock' => $immobilized];
+    }
+
+    /** @return array{unit_id: ?string, unit_code: string, unit_name: string, unit_symbol: string, unit_dimension: string, unit_precision: int} */
+    private function unitIdentity(?Product $product): array
+    {
+        $unit = $product?->baseUnit;
+
+        return [
+            'unit_id' => $unit?->id,
+            'unit_code' => $unit?->code ?? 'unit',
+            'unit_name' => $unit?->name ?? 'Unidad',
+            'unit_symbol' => $unit?->symbol ?? 'u',
+            'unit_dimension' => $unit?->dimension ?? 'unit',
+            'unit_precision' => (int) ($unit?->decimal_precision ?? 0),
+        ];
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -723,12 +863,12 @@ final readonly class ReportingService
             ->get(['id', 'company_id', 'name']);
 
         return [
-            'products' => Product::query()->where('company_id', $companyId)->where('active', true)->orderBy('name')->limit(500)->get(['id', 'name', 'sku'])->toArray(),
+            'products' => Product::query()->where('company_id', $companyId)->orderBy('name')->get(['id', 'name', 'sku'])->toArray(),
             'product_categories' => Category::query()->where('company_id', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
             'expense_categories' => ExpenseCategory::query()->where('company_id', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
             'customers' => $partners->filter(fn (Partner $partner) => $partner->roles->contains(fn ($role) => $role->active && $role->role === 'customer'))->map->only(['id', 'name'])->values()->all(),
             'suppliers' => $partners->filter(fn (Partner $partner) => $partner->roles->contains(fn ($role) => $role->active && $role->role === 'supplier'))->map->only(['id', 'name'])->values()->all(),
-            'users' => User::query()->where('company_id', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
+            'users' => User::query()->where('company_id', $companyId)->orderBy('name')->get(['id', 'name'])->toArray(),
             'warehouses' => Warehouse::query()->where('company_id', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name'])->toArray(),
             'payment_methods' => Payment::query()->where('company_id', $companyId)->whereNotNull('method')->distinct()->orderBy('method')->pluck('method')->values()->all(),
         ];
@@ -764,6 +904,8 @@ final readonly class ReportingService
             'sales' => $this->zero(),
             'cogs' => $this->zero(),
             'sales_count' => 0,
+            'discounts' => $this->zero(),
+            'returns' => $this->zero(),
         ];
     }
 

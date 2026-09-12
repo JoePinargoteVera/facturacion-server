@@ -2,35 +2,48 @@
 
 use App\Mail\CustomerPortalVerificationMail;
 use App\Models\Company;
+use App\Models\CustomerPortalAccount;
 use App\Models\Document;
 use App\Models\Partner;
+use App\Models\Product;
+use App\Models\ProductPrice;
+use App\Models\Tax;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 
 uses(RefreshDatabase::class);
 
-it('crea una sesión temporal solo después de validar identificación y correo', function (): void {
+it('permite registrarse, confirmar el correo e iniciar y cerrar sesión', function (): void {
     Mail::fake();
     [$company, $partner, $invoice] = portalInvoice('1712345678', 'client@example.test');
     portalInvoice('1799999999001', 'other@example.test');
 
-    $this->postJson('/api/portal/access/request', [
+    $this->postJson('/api/portal/register', [
         'identification' => '1712345678',
         'email' => 'CLIENT@example.test',
-    ])->assertStatus(202);
+        'password' => 'Secret123!',
+        'password_confirmation' => 'Secret123!',
+    ])->assertCreated();
 
     $token = null;
-    Mail::assertQueued(CustomerPortalVerificationMail::class, function (CustomerPortalVerificationMail $mail) use (&$token): bool {
+    Mail::assertSent(CustomerPortalVerificationMail::class, function (CustomerPortalVerificationMail $mail) use (&$token): bool {
         parse_str((string) parse_url($mail->verificationUrl, PHP_URL_QUERY), $query);
         $token = $query['token'] ?? null;
 
         return is_string($token) && strlen($token) === 64;
     });
 
-    $verified = $this->postJson('/api/portal/access/verify', ['token' => $token])
+    $this->postJson('/api/portal/login', ['email' => 'client@example.test', 'password' => 'Secret123!'])->assertForbidden();
+    $this->postJson('/api/portal/email/verify', ['token' => $token])->assertOk();
+    $login = $this->postJson('/api/portal/login', ['email' => 'CLIENT@example.test', 'password' => 'Secret123!'])
+        ->assertOk()->assertJsonStructure(['access_token', 'refresh_token', 'expires_at', 'customer' => ['id', 'identification', 'email']]);
+    $accessToken = $login->json('access_token');
+    $refreshToken = $login->json('refresh_token');
+
+    $this->withHeader('Authorization', 'Bearer '.$accessToken)
+        ->getJson('/api/portal/me')
         ->assertOk()
-        ->assertJsonStructure(['access_token', 'expires_at']);
-    $accessToken = $verified->json('access_token');
+        ->assertJsonPath('data.email', 'client@example.test');
 
     $this->withHeader('Authorization', 'Bearer '.$accessToken)
         ->getJson('/api/portal/documents')
@@ -39,22 +52,65 @@ it('crea una sesión temporal solo después de validar identificación y correo'
         ->assertJsonPath('data.0.id', $invoice->id)
         ->assertJsonPath('data.0.issuer.ruc', $company->ruc);
 
-    $this->postJson('/api/portal/access/verify', ['token' => $token])->assertUnprocessable();
+    $renewed = $this->postJson('/api/portal/refresh', ['refresh_token' => $refreshToken])
+        ->assertOk()
+        ->assertJsonStructure(['access_token', 'refresh_token', 'expires_at', 'customer']);
+    $this->withHeader('Authorization', 'Bearer '.$accessToken)->getJson('/api/portal/documents')->assertUnauthorized();
+    $accessToken = $renewed->json('access_token');
+
+    $this->postJson('/api/portal/email/verify', ['token' => $token])->assertUnprocessable();
+    $this->withHeader('Authorization', 'Bearer '.$accessToken)->postJson('/api/portal/logout')->assertOk();
+    $this->withHeader('Authorization', 'Bearer '.$accessToken)->getJson('/api/portal/documents')->assertUnauthorized();
+    expect(CustomerPortalAccount::query()->where('email', 'client@example.test')->whereNotNull('email_verified_at')->exists())->toBeTrue();
     expect($partner->email)->toBe('client@example.test');
 });
 
 it('no revela si una identidad no coincide y permite consumidor final solo por clave autorizada', function (): void {
     Mail::fake();
-    $this->postJson('/api/portal/access/request', [
+    $this->postJson('/api/portal/register', [
         'identification' => '1712345678',
         'email' => 'unknown@example.test',
-    ])->assertStatus(202);
-    Mail::assertNothingQueued();
+        'password' => 'Secret123!',
+        'password_confirmation' => 'Secret123!',
+    ])->assertUnprocessable();
+    Mail::assertNothingSent();
 
     [, , $invoice] = portalInvoice('9999999999999', null, true);
     $this->postJson('/api/portal/consumer-final/verify', ['access_key' => $invoice->access_key])
         ->assertOk()
         ->assertJsonPath('data.id', $invoice->id);
+});
+
+it('aísla documentos y perfil por el partner vinculado a la cuenta', function (): void {
+    Mail::fake();
+    [, $partner, $invoice] = portalInvoice('1711111111', 'owner@example.test');
+    [, , $foreignInvoice] = portalInvoice('1722222222', 'other-owner@example.test');
+    $token = registeredPortalToken($this, '1711111111', 'owner@example.test');
+
+    $this->withToken($token)->getJson('/api/portal/dashboard')->assertOk()->assertJsonPath('data.authorized_documents', 1);
+    $this->withToken($token)->getJson('/api/portal/documents/'.$invoice->id)->assertOk()->assertJsonPath('data.id', $invoice->id);
+    $this->withToken($token)->getJson('/api/portal/documents/'.$foreignInvoice->id)->assertNotFound();
+    $this->withToken($token)->putJson('/api/portal/profile', ['email' => 'contact@example.test', 'phone' => '0999999999', 'address' => 'Nueva dirección'])
+        ->assertOk()->assertJsonPath('data.access_email', 'owner@example.test');
+    expect($partner->refresh()->email)->toBe('contact@example.test');
+});
+
+it('recalcula una cotización sin persistir documentos y detecta productos inactivos', function (): void {
+    Mail::fake();
+    [$company] = portalInvoice('1733333333', 'quote@example.test');
+    $token = registeredPortalToken($this, '1733333333', 'quote@example.test');
+    $tax = Tax::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'IVA 15%', 'percentage' => 15, 'sri_code' => '2', 'active' => true]);
+    $product = Product::withoutGlobalScopes()->create(['company_id' => $company->id, 'name' => 'Servicio portal', 'type' => 'service', 'track_inventory' => false, 'allow_fractional_quantity' => true, 'active' => true, 'tax_id' => $tax->id, 'tax_included' => false]);
+    ProductPrice::withoutGlobalScopes()->create(['company_id' => $company->id, 'product_id' => $product->id, 'type' => 'sale', 'price' => 10, 'currency' => 'USD', 'active' => true]);
+    $before = Document::withoutGlobalScopes()->count();
+
+    $this->withToken($token)->postJson('/api/portal/quote/preview', ['items' => [['product_id' => $product->id, 'quantity' => 2]]])
+        ->assertOk()->assertJsonPath('data.totals.total', '23.00')->assertJsonPath('data.unavailable_items', []);
+    expect(Document::withoutGlobalScopes()->count())->toBe($before);
+
+    $product->update(['active' => false]);
+    $this->withToken($token)->postJson('/api/portal/quote/preview', ['items' => [['product_id' => $product->id, 'quantity' => 1]]])
+        ->assertOk()->assertJsonPath('data.totals', null)->assertJsonPath('data.unavailable_items.0.reason', 'inactive');
 });
 
 /** @return array{Company, Partner, Document} */
@@ -95,4 +151,22 @@ function portalInvoice(string $identification, ?string $email, bool $finalConsum
     ]);
 
     return [$company, $partner, $invoice];
+}
+
+function registeredPortalToken($test, string $identification, string $email): string
+{
+    $test->postJson('/api/portal/register', ['identification' => $identification, 'email' => $email, 'password' => 'Secret123!', 'password_confirmation' => 'Secret123!'])->assertCreated();
+    $token = null;
+    Mail::assertSent(CustomerPortalVerificationMail::class, function (CustomerPortalVerificationMail $mail) use ($email, &$token): bool {
+        if (! str_contains($mail->verificationUrl, 'token=') || $mail->hasTo($email) === false) {
+            return false;
+        }
+        parse_str((string) parse_url($mail->verificationUrl, PHP_URL_QUERY), $query);
+        $token = $query['token'] ?? null;
+
+        return true;
+    });
+    $test->postJson('/api/portal/email/verify', ['token' => $token])->assertOk();
+
+    return (string) $test->postJson('/api/portal/login', ['email' => $email, 'password' => 'Secret123!'])->assertOk()->json('access_token');
 }

@@ -57,9 +57,9 @@ it('serializes inventory summary for a product without throwing errors', functio
 
     $payload = SerializedData::serializeInventoryData($product);
 
-    expect($payload['summary']['stock'])->toBe(10)
-        ->and($payload['summary']['reserved_stock'])->toBe(2)
-        ->and($payload['summary']['available_stock'])->toBe(8)
-        ->and($payload['summary']['min_stock'])->toBe(3)
+    expect($payload['summary']['stock'])->toBe('10.000000')
+        ->and($payload['summary']['reserved_stock'])->toBe('2.000000')
+        ->and($payload['summary']['available_stock'])->toBe('8.000000')
+        ->and($payload['summary']['min_stock'])->toBe('3.000000')
         ->and($payload['summary']['rows'][0]['warehouse_name'])->toBe('Bodega principal');
 });

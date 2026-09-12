@@ -23,7 +23,7 @@ final class PaymentController extends Controller
             ->where('direction', 'inbound')
             ->when($request->filled('partner_id'), fn ($query) => $query->where('partner_id', $request->query('partner_id')))
             ->when($request->filled('batch_id'), fn ($query) => $query->where('batch_id', $request->query('batch_id')))
-            ->with(['partner:id,name,identification', 'allocations.receivable.document', 'reversal'])
+            ->with(['partner:id,name,identification', 'document:id,number', 'paymentMethod:id,name,type,affects_cash', 'allocations.document:id,number', 'allocations.receivable.document', 'reversal'])
             ->latest('payment_date')
             ->limit(250)
             ->get();
@@ -53,7 +53,7 @@ final class PaymentController extends Controller
     public function show(Payment $payment): JsonResponse
     {
         $this->ensurePaymentBelongsToTenant($payment, request());
-        $payment->load(['partner:id,name,identification', 'allocations.receivable.document', 'reversal', 'reversedPayment']);
+        $payment->load(['partner:id,name,identification', 'document:id,number', 'paymentMethod:id,name,type,affects_cash', 'allocations.document:id,number', 'allocations.receivable.document', 'reversal', 'reversedPayment']);
 
         return response()->json(['data' => (new PaymentResource($payment))->resolve()]);
     }

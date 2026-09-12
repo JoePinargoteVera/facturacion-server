@@ -32,9 +32,9 @@ class Inventory extends Model
     ];
 
     protected $casts = [
-        'stock' => 'integer',
-        'reserved_stock' => 'integer',
-        'min_stock' => 'integer',
+        'stock' => 'decimal:6',
+        'reserved_stock' => 'decimal:6',
+        'min_stock' => 'decimal:6',
         'average_unit_cost' => 'decimal:6',
         'inventory_value' => 'decimal:2',
         'cost_is_estimated' => 'boolean',

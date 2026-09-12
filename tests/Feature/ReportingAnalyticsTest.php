@@ -217,9 +217,12 @@ it('calcula una verdad conocida con comparación COGS cobros obligaciones y zona
         ->assertJsonPath('data.summary.sales_count.value', 2)
         ->assertJsonPath('data.summary.average_ticket.value', 69)
         ->assertJsonPath('data.rankings.products.0.gross_profit', 52)
+        ->assertJsonPath('data.rankings.products.0.unit_symbol', 'und')
+        ->assertJsonPath('data.rankings.products.0.unit_dimension', 'count')
         ->assertJsonPath('data.rankings.suppliers.0.purchases', 100)
         ->assertJsonPath('data.rankings.suppliers.0.paid', 30)
-        ->assertJsonPath('data.attention.low_stock.0.available_stock', 2)
+        ->assertJsonPath('data.attention.low_stock.0.available_stock', '2.000000')
+        ->assertJsonPath('data.attention.low_stock.0.unit_symbol', 'und')
         ->assertJsonPath('data.data_quality.profitability_is_estimate', true);
 
     $series = collect($response->json('data.series'))->keyBy('date');
@@ -243,6 +246,55 @@ it('aísla tenants valida filtros y limita el período analítico', function ():
         ->assertUnprocessable();
     $this->withHeaders($headers)->getJson('/api/reports/analytics?from=2025-01-01&to=2026-08-19')
         ->assertUnprocessable();
+});
+
+it('desglosa impuestos precios históricos y cobros sin mezclar fechas ni duplicar reversos', function (): void {
+    $context = reportingContext();
+    $headers = reportingHeaders($context['company']->id, ['reports.view']);
+    reportingSale($context, '2026-08-10', 'invoice', '100.00', '115.00', '60.00', '2');
+    reportingSale($context, '2026-08-10', 'invoice', '40.00', '46.00', '20.00', '1');
+    reportingSale($context, '2026-08-11', 'credit_note', '20.00', '23.00', '12.00', '1');
+    foreach ([['cash', 'receipt', '50'], ['cash', 'reversal', '10'], ['transfer', 'receipt', '70']] as [$method, $entry, $amount]) {
+        Payment::query()->create([
+            'company_id' => $context['company']->id, 'partner_id' => $context['customer']->id,
+            'batch_id' => (string) Str::uuid(), 'direction' => 'inbound', 'entry_type' => $entry,
+            'method' => $method, 'amount' => $amount, 'currency' => 'USD',
+            'payment_date' => '2026-08-10 15:00:00', 'created_by' => $context['user']->id,
+        ]);
+    }
+    $query = http_build_query([
+        'from' => '2026-08-10', 'to' => '2026-08-11', 'timezone' => 'America/Guayaquil',
+        'product_id' => $context['product']->id, 'customer_id' => $context['customer']->id,
+        'user_id' => $context['user']->id, 'payment_method' => 'cash',
+    ]);
+    $this->withHeaders($headers)->getJson('/api/reports/analytics?'.$query)->assertOk()
+        ->assertJsonPath('data.summary.tax.value', 18)
+        ->assertJsonPath('data.summary.returns.value', 23)
+        ->assertJsonPath('data.summary.collected.value', 40)
+        ->assertJsonPath('data.details.taxes.0.base', 120)
+        ->assertJsonPath('data.details.product_history.0.units', 3)
+        ->assertJsonPath('data.details.product_history.0.price', 46.666667)
+        ->assertJsonPath('data.details.product_history.0.unit_cost', 26.666667)
+        ->assertJsonCount(1, 'data.details.customer_payments')
+        ->assertJsonPath('data.details.customer_payments.0.amount', 40);
+});
+
+it('compara períodos de calendario y muestra ventas POS pendientes de autorización sin incluir suspendidas', function (): void {
+    $context = reportingContext();
+    $headers = reportingHeaders($context['company']->id, ['reports.view', 'dashboard.view']);
+    $sale = reportingSale($context, '2026-08-10', 'invoice', '100.00', '115.00', '60.00', '2');
+    $sale->forceFill(['is_pos' => true, 'pos_status' => 'completed', 'status' => 'issued'])->save();
+    $suspended = reportingSale($context, '2026-08-10', 'invoice', '900.00', '1035.00', '60.00', '2');
+    $suspended->forceFill(['is_pos' => true, 'pos_status' => 'suspended', 'status' => 'draft'])->save();
+    $this->withHeaders($headers)->getJson('/api/dashboard?from=2026-08-10&to=2026-08-10&timezone=America/Guayaquil')
+        ->assertOk()->assertJsonPath('data.operation.sales.value', 115)
+        ->assertJsonPath('data.operation.count.value', 1)
+        ->assertJsonPath('data.summary.sales.value', 0)
+        ->assertJsonPath('data.operation.products.0.amount', 100);
+    $this->withHeaders($headers)->getJson('/api/reports/analytics?from=2026-08-01&to=2026-08-10&comparison=month')
+        ->assertOk()->assertJsonPath('data.meta.previous_period.from', '2026-07-01')
+        ->assertJsonPath('data.meta.previous_period.to', '2026-07-10');
+    $this->withHeaders($headers)->getJson('/api/reports/analytics?comparison=invalid')->assertUnprocessable();
 });
 
 function reportingContext(): array

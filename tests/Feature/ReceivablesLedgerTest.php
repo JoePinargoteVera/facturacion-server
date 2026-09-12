@@ -118,6 +118,43 @@ it('rechaza sobrepago implícito y permite anticipo que se aplica después', fun
         ->and((float) $invoice->fresh()->balance)->toBe(0.0);
 });
 
+it('no presenta un cobro directo de factura de contado como anticipo', function (): void {
+    $context = receivablesContext();
+    $headers = receivablesHeaders($context['company']->id);
+    $invoice = phaseThreeDocument($context, '6.90', 'invoice', '001-001-000000002');
+    $invoice->forceFill([
+        'sale_condition' => 'cash',
+        'paid_amount' => '6.90',
+        'balance' => '0.00',
+        'payment_status' => 'paid',
+    ])->save();
+
+    $payment = Payment::query()->create([
+        'company_id' => $context['company']->id,
+        'document_id' => $invoice->id,
+        'partner_id' => $context['partner']->id,
+        'batch_id' => (string) Str::uuid(),
+        'direction' => 'inbound',
+        'entry_type' => 'receipt',
+        'method' => 'cash',
+        'amount' => '6.90',
+        'received_amount' => '10.00',
+        'change_amount' => '3.10',
+        'currency' => 'USD',
+        'payment_date' => now(),
+    ]);
+
+    $this->withHeaders($headers)->getJson("/api/payments/{$payment->id}")
+        ->assertOk()
+        ->assertJsonPath('data.unapplied_amount', 0);
+
+    $this->withHeaders($headers)->getJson('/api/receivables/aging?as_of=2026-08-20')
+        ->assertOk()
+        ->assertJsonPath('data.totals.unapplied_credits', 0)
+        ->assertJsonCount(0, 'data.credits')
+        ->assertJsonPath('data.customers.0.id', $context['partner']->id);
+});
+
 it('registra reverso inmutable e idempotente y restaura cartera', function (): void {
     [$context, $invoice, $receivable, $headers] = issuedReceivable();
     $headers['Idempotency-Key'] = 'payment-to-reverse-001';

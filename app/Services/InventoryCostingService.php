@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Catalog\ProductQuantityPolicy;
 use App\Models\DocumentItem;
 use App\Models\Inventory;
 use App\Models\InventoryMovement;
@@ -16,31 +17,36 @@ use RuntimeException;
 
 final class InventoryCostingService
 {
+    public function __construct(
+        private readonly ProductQuantityPolicy $quantities,
+        private readonly WarehouseSelectionService $warehouses,
+    ) {}
+
     /** @param array<string, mixed> $context */
     public function receive(
         Product $product,
-        int $quantity,
+        mixed $quantity,
         mixed $unitCost,
         ?string $warehouseId = null,
         array $context = [],
     ): InventoryMovement {
-        if ($quantity <= 0) {
-            throw new RuntimeException('La cantidad recibida debe ser mayor a cero.');
-        }
+        $this->assertInventoryTracked($product);
+        $quantity = $this->quantities->normalize($product, $quantity, 'La cantidad recibida');
 
         return DB::transaction(function () use ($product, $quantity, $unitCost, $warehouseId, $context): InventoryMovement {
+            $warehouseId = $this->warehouses->resolveId((string) $product->company_id, $warehouseId);
             $inventory = $this->lockInventory($product, $warehouseId);
-            $before = (int) $inventory->stock;
+            $before = BigDecimal::of((string) $inventory->stock)->toScale(ProductQuantityPolicy::SCALE);
             $incomingCost = $this->cost($unitCost);
             $previousCost = $this->cost($inventory->average_unit_cost);
-            $after = $before + $quantity;
+            $after = $before->plus($quantity);
 
             $weightedValue = $previousCost->multipliedBy($before)
                 ->plus($incomingCost->multipliedBy($quantity));
             $average = $weightedValue->dividedBy($after, 6, RoundingMode::HalfUp);
             $estimated = (bool) ($context['cost_is_estimated'] ?? false);
 
-            $this->updateInventoryCost($inventory, $after, $average, $estimated, $context);
+            $this->updateInventoryCost($inventory, $product, $after, $average, $estimated, $context);
 
             return $this->movement($product, $warehouseId, 'in', $quantity, $before, $after, $incomingCost, [
                 ...$context,
@@ -53,25 +59,58 @@ final class InventoryCostingService
     /** @return array{movement: InventoryMovement, unit_cost: string, cost_total: string, estimated: bool} */
     public function issue(
         Product $product,
-        int $quantity,
+        mixed $quantity,
         ?string $warehouseId = null,
         array $context = [],
     ): array {
-        if ($quantity <= 0) {
-            throw new RuntimeException('La cantidad emitida debe ser mayor a cero.');
+        return $this->withdraw($product, $quantity, $warehouseId, $context, 'out');
+    }
+
+    /** @return array{movement: InventoryMovement, unit_cost: string, cost_total: string, estimated: bool} */
+    public function shrinkage(
+        Product $product,
+        mixed $quantity,
+        ?string $warehouseId = null,
+        array $context = [],
+    ): array {
+        $reason = trim((string) ($context['reason'] ?? ''));
+        if ($reason === '') {
+            throw new RuntimeException('La merma requiere un motivo.');
         }
 
-        return DB::transaction(function () use ($product, $quantity, $warehouseId, $context): array {
+        return $this->withdraw($product, $quantity, $warehouseId, [
+            ...$context,
+            'reason' => $reason,
+            'cost_source' => $context['cost_source'] ?? 'weighted_average_shrinkage',
+        ], 'shrinkage');
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{movement: InventoryMovement, unit_cost: string, cost_total: string, estimated: bool}
+     */
+    private function withdraw(
+        Product $product,
+        mixed $quantity,
+        ?string $warehouseId,
+        array $context,
+        string $movementType,
+    ): array {
+        $this->assertInventoryTracked($product);
+        $quantity = $this->quantities->normalize($product, $quantity, 'La cantidad emitida');
+
+        return DB::transaction(function () use ($product, $quantity, $warehouseId, $context, $movementType): array {
+            $warehouseId = $this->warehouses->resolveId((string) $product->company_id, $warehouseId);
             $inventory = $this->lockInventory($product, $warehouseId);
-            $before = (int) $inventory->stock;
-            $after = $before - $quantity;
-            if ($after < 0) {
+            $before = BigDecimal::of((string) $inventory->stock)->toScale(ProductQuantityPolicy::SCALE);
+            $after = $before->minus($quantity);
+            if ($after->isNegative()) {
                 throw new RuntimeException("No hay stock suficiente para {$product->name}.");
             }
 
             [$average, $estimated] = $this->resolvedAverage($inventory, $product);
-            $this->updateInventoryCost($inventory, $after, $average, $estimated, $context);
-            $movement = $this->movement($product, $warehouseId, 'out', $quantity, $before, $after, $average, [
+            $this->updateInventoryCost($inventory, $product, $after, $average, $estimated, $context);
+            $movement = $this->movement($product, $warehouseId, $movementType, $quantity, $before, $after, $average, [
                 ...$context,
                 'cost_source' => $context['cost_source'] ?? 'weighted_average',
                 'cost_is_estimated' => $estimated,
@@ -89,22 +128,22 @@ final class InventoryCostingService
     /** @param array<string, mixed> $context */
     public function adjust(
         Product $product,
-        int $targetQuantity,
+        mixed $targetQuantity,
         mixed $unitCost = null,
         ?string $warehouseId = null,
         array $context = [],
     ): InventoryMovement {
-        if ($targetQuantity < 0) {
-            throw new RuntimeException('El inventario ajustado no puede ser negativo.');
-        }
+        $this->assertInventoryTracked($product);
+        $targetQuantity = $this->quantities->normalizeNonNegative($product, $targetQuantity, 'El inventario ajustado');
 
         return DB::transaction(function () use ($product, $targetQuantity, $unitCost, $warehouseId, $context): InventoryMovement {
+            $warehouseId = $this->warehouses->resolveId((string) $product->company_id, $warehouseId);
             $inventory = $this->lockInventory($product, $warehouseId);
-            $before = (int) $inventory->stock;
-            $delta = $targetQuantity - $before;
+            $before = BigDecimal::of((string) $inventory->stock)->toScale(ProductQuantityPolicy::SCALE);
+            $delta = $targetQuantity->minus($before);
             [$currentAverage, $currentEstimated] = $this->resolvedAverage($inventory, $product);
 
-            if ($delta > 0) {
+            if ($delta->isPositive()) {
                 $provided = $unitCost !== null && $unitCost !== '';
                 $adjustmentCost = $provided ? $this->cost($unitCost) : $currentAverage;
                 $average = $currentAverage->multipliedBy($before)
@@ -118,9 +157,9 @@ final class InventoryCostingService
                 $estimated = $currentEstimated;
             }
 
-            $this->updateInventoryCost($inventory, $targetQuantity, $average, $estimated, $context);
+            $this->updateInventoryCost($inventory, $product, $targetQuantity, $average, $estimated, $context);
 
-            return $this->movement($product, $warehouseId, 'adjustment', abs($delta), $before, $targetQuantity, $movementCost, [
+            return $this->movement($product, $warehouseId, 'adjustment', $delta->abs(), $before, $targetQuantity, $movementCost, [
                 ...$context,
                 'cost_source' => $context['cost_source'] ?? 'manual_adjustment',
                 'cost_is_estimated' => $estimated,
@@ -128,10 +167,10 @@ final class InventoryCostingService
         });
     }
 
-    public function returnSaleItem(DocumentItem $item, int $quantity, ?string $warehouseId = null): InventoryMovement
+    public function returnSaleItem(DocumentItem $item, mixed $quantity, ?string $warehouseId = null): InventoryMovement
     {
         $item->loadMissing('product');
-        if (! $item->product || $item->product->type !== 'product') {
+        if (! $item->product || ! $item->product->tracksInventory()) {
             throw new RuntimeException('La línea no corresponde a un producto inventariable.');
         }
 
@@ -176,7 +215,7 @@ final class InventoryCostingService
         $average = $this->cost($inventory->average_unit_cost);
         $estimated = (bool) $inventory->cost_is_estimated;
 
-        if ($average->isZero() && (int) $inventory->stock > 0) {
+        if ($average->isZero() && BigDecimal::of((string) $inventory->stock)->isPositive()) {
             $product->loadMissing('latestCost');
             $average = $this->cost($product->latestCost?->cost ?? 0);
             $estimated = true;
@@ -188,20 +227,25 @@ final class InventoryCostingService
     /** @param array<string, mixed> $context */
     private function updateInventoryCost(
         Inventory $inventory,
-        int $stock,
+        Product $product,
+        BigDecimal $stock,
         BigDecimal $average,
         bool $estimated,
         array $context,
     ): void {
-        $reserved = (int) ($context['reserved_stock'] ?? $inventory->reserved_stock);
-        if ($reserved > $stock) {
+        $reserved = $this->quantities->normalizeNonNegative(
+            $product,
+            $context['reserved_stock'] ?? $inventory->reserved_stock,
+            'El stock reservado',
+        );
+        if ($reserved->isGreaterThan($stock)) {
             throw new RuntimeException('El stock reservado no puede superar el stock total.');
         }
 
         $inventory->fill([
-            'stock' => $stock,
-            'reserved_stock' => $reserved,
-            'min_stock' => array_key_exists('min_stock', $context) ? $context['min_stock'] : $inventory->min_stock,
+            'stock' => (string) $stock,
+            'reserved_stock' => (string) $reserved,
+            'min_stock' => $this->minimumStock($inventory, $product, $context),
             'average_unit_cost' => (string) $average->toScale(6, RoundingMode::HalfUp),
             'inventory_value' => (string) $average->multipliedBy($stock)->toScale(2, RoundingMode::HalfUp),
             'cost_is_estimated' => $estimated,
@@ -214,9 +258,9 @@ final class InventoryCostingService
         Product $product,
         ?string $warehouseId,
         string $type,
-        int $quantity,
-        int $before,
-        int $after,
+        BigDecimal $quantity,
+        BigDecimal $before,
+        BigDecimal $after,
         BigDecimal $unitCost,
         array $context,
     ): InventoryMovement {
@@ -225,9 +269,9 @@ final class InventoryCostingService
             'product_id' => $product->id,
             'warehouse_id' => $warehouseId,
             'type' => $type,
-            'quantity' => $quantity,
-            'quantity_before' => $before,
-            'quantity_after' => $after,
+            'quantity' => (string) $quantity,
+            'quantity_before' => (string) $before,
+            'quantity_after' => (string) $after,
             'unit_cost' => (string) $unitCost->toScale(6, RoundingMode::HalfUp),
             'cost_total' => (string) $unitCost->multipliedBy($quantity)->toScale(2, RoundingMode::HalfUp),
             'cost_source' => $context['cost_source'] ?? 'weighted_average',
@@ -248,5 +292,30 @@ final class InventoryCostingService
         }
 
         return $cost;
+    }
+
+    /** @param array<string, mixed> $context */
+    private function minimumStock(Inventory $inventory, Product $product, array $context): ?string
+    {
+        if (! array_key_exists('min_stock', $context)) {
+            return $inventory->min_stock;
+        }
+
+        if ($context['min_stock'] === null || $context['min_stock'] === '') {
+            return null;
+        }
+
+        return (string) $this->quantities->normalizeNonNegative(
+            $product,
+            $context['min_stock'],
+            'El stock mínimo',
+        );
+    }
+
+    private function assertInventoryTracked(Product $product): void
+    {
+        if (! $product->tracksInventory()) {
+            throw new RuntimeException("{$product->name} no controla inventario.");
+        }
     }
 }

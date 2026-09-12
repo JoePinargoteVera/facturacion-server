@@ -78,6 +78,7 @@ final readonly class CreateInvoiceAction
                 'paid_amount' => '0.00',
                 'balance' => $calculation->total,
                 'payment_status' => 'unpaid',
+                'warehouse_id' => $data['warehouse_id'] ?? null,
             ]);
 
             foreach ($calculation->lines as $line) {

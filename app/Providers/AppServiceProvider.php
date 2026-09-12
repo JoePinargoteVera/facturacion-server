@@ -11,7 +11,6 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -31,14 +30,6 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        $testRecipient = config('mail.test_recipient');
-        if (! $this->app->environment('production')
-            && is_string($testRecipient)
-            && filter_var($testRecipient, FILTER_VALIDATE_EMAIL)
-        ) {
-            Mail::alwaysTo($testRecipient);
-        }
-
         ResetPassword::createUrlUsing(function (object $notifiable, string $token): string {
             $baseUrl = rtrim((string) config('app.frontend_url'), '/');
 

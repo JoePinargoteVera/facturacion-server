@@ -9,6 +9,7 @@ use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\Partner;
 use App\Models\Product;
+use App\Models\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -39,6 +40,7 @@ it('decreases product stock only once when an invoice is issued repeatedly', fun
         'barcode' => 'BAR-VENTA',
         'category_id' => null,
         'type' => 'product',
+        'allow_fractional_quantity' => true,
         'active' => true,
         'default_discount_percent' => 0,
         'tax_id' => null,
@@ -46,10 +48,17 @@ it('decreases product stock only once when an invoice is issued repeatedly', fun
         'metadata' => [],
     ]);
 
+    $warehouse = Warehouse::query()->create([
+        'company_id' => $company->id,
+        'name' => 'Bodega principal',
+        'active' => true,
+        'is_default' => true,
+    ]);
+
     Inventory::create([
         'id' => (string) Str::uuid(),
         'product_id' => $product->id,
-        'warehouse_id' => null,
+        'warehouse_id' => $warehouse->id,
         'stock' => 10,
         'reserved_stock' => 0,
         'min_stock' => 3,
@@ -82,10 +91,10 @@ it('decreases product stock only once when an invoice is issued repeatedly', fun
         'product_id' => $product->id,
         'tax_id' => null,
         'description' => 'Producto vendido',
-        'quantity' => 3,
+        'quantity' => '3.125',
         'unit_price' => 10,
         'discount' => 0,
-        'subtotal' => 30,
+        'subtotal' => '31.25',
     ]);
 
     $action = app(IssueInvoiceAction::class);
@@ -96,9 +105,9 @@ it('decreases product stock only once when an invoice is issued repeatedly', fun
     $inventory = Inventory::query()->where('product_id', $product->id)->first();
     $movement = InventoryMovement::query()->where('product_id', $product->id)->latest()->first();
 
-    expect($inventory?->stock)->toBe(7)
+    expect((float) $inventory?->stock)->toBe(6.875)
         ->and($movement?->type)->toBe('out')
-        ->and((float) $movement?->quantity)->toBe(3.0)
+        ->and((float) $movement?->quantity)->toBe(3.125)
         ->and((float) $movement?->unit_cost)->toBe(0.0)
         ->and(InventoryMovement::query()->where('reference_id', $document->id)->count())->toBe(1)
         ->and($document->fresh()->inventory_applied_at)->not->toBeNull()

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Domain\Catalog\ProductQuantityPolicy;
+use App\Domain\Tax\TaxCalculator;
 use App\Models\PartnerRole;
+use App\Models\Product;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\PurchaseReturn;
@@ -20,13 +23,15 @@ final readonly class PurchaseService
     public function __construct(
         private InventoryCostingService $inventory,
         private PayableService $payables,
+        private ProductQuantityPolicy $quantities,
+        private TaxCalculator $taxes,
     ) {}
 
     public function create(string $companyId, array $payload): Purchase
     {
         return DB::transaction(function () use ($companyId, $payload): Purchase {
             $this->assertSupplier($companyId, (string) $payload['supplier_id']);
-            [$totals, $lines] = $this->calculate($payload['items']);
+            [$totals, $lines] = $this->calculate($companyId, $payload['items']);
             $purchase = Purchase::query()->create([
                 'company_id' => $companyId,
                 'supplier_id' => $payload['supplier_id'],
@@ -63,7 +68,7 @@ final readonly class PurchaseService
             }
 
             if (isset($payload['items'])) {
-                [$totals, $lines] = $this->calculate($payload['items']);
+                [$totals, $lines] = $this->calculate((string) $locked->company_id, $payload['items']);
                 $locked->forceFill($totals);
                 $locked->save();
                 $locked->items()->delete();
@@ -90,13 +95,12 @@ final readonly class PurchaseService
             }
 
             foreach ($items as $item) {
-                if (! $item->product || $item->product->type !== 'product') {
+                if (! $item->product || ! $item->product->tracksInventory()) {
                     continue;
                 }
-                $quantity = $this->inventoryQuantity($item->quantity, $item->description);
                 $this->inventory->receive(
                     $item->product,
-                    $quantity,
+                    $item->quantity,
                     $item->unit_cost,
                     $item->warehouse_id ?? $locked->warehouse_id,
                     [
@@ -162,7 +166,9 @@ final readonly class PurchaseService
                 if (! $item) {
                     throw new RuntimeException('Una línea no pertenece a la compra seleccionada.');
                 }
-                $quantity = BigDecimal::of((string) $row['quantity'])->toScale(4, RoundingMode::HalfUp);
+                $quantity = $item->product
+                    ? $this->quantities->normalize($item->product, $row['quantity'], 'La cantidad devuelta')
+                    : BigDecimal::of((string) $row['quantity'])->toScale(ProductQuantityPolicy::SCALE, RoundingMode::Unnecessary);
                 $available = BigDecimal::of((string) $item->quantity)->minus((string) $item->returned_quantity);
                 if ($quantity->isGreaterThan($available)) {
                     throw new RuntimeException('La devolución supera la cantidad recibida.');
@@ -177,9 +183,8 @@ final readonly class PurchaseService
                         ->dividedBy((string) $item->quantity, 2, RoundingMode::HalfUp);
                 $credit = $credit->plus($lineCredit);
 
-                if ($item->product && $item->product->type === 'product') {
-                    $integerQuantity = $this->inventoryQuantity($quantity, $item->description);
-                    $this->inventory->issue($item->product, $integerQuantity, $item->warehouse_id ?? $locked->warehouse_id, [
+                if ($item->product?->tracksInventory()) {
+                    $this->inventory->issue($item->product, $quantity, $item->warehouse_id ?? $locked->warehouse_id, [
                         'reason' => "Devolución de compra {$locked->number}",
                         'reference_id' => $return->id,
                         'reference_type' => PurchaseReturn::class,
@@ -216,27 +221,32 @@ final readonly class PurchaseService
     public function relations(): array
     {
         return [
-            'supplier.roles', 'warehouse', 'items.product', 'items.tax', 'items.warehouse',
+            'supplier.roles', 'warehouse', 'items.product.baseUnit', 'items.tax', 'items.warehouse',
             'attachments', 'returns.items', 'payable',
         ];
     }
 
     /** @return array{array<string, string>, list<array<string, mixed>>} */
-    private function calculate(array $items): array
+    private function calculate(string $companyId, array $items): array
     {
-        $taxes = Tax::query()->whereIn('id', collect($items)->pluck('tax_id')->filter()->unique())->get()->keyBy('id');
+        $taxes = Tax::query()->where('company_id', $companyId)
+            ->whereIn('id', collect($items)->pluck('tax_id')->filter()->unique())->get()->keyBy('id');
+        $products = Product::query()->where('company_id', $companyId)
+            ->whereIn('id', collect($items)->pluck('product_id')->filter()->unique())->get()->keyBy('id');
         $subtotal = BigDecimal::zero()->toScale(2);
         $discountTotal = BigDecimal::zero()->toScale(2);
         $taxTotal = BigDecimal::zero()->toScale(2);
         $lines = [];
 
         foreach ($items as $index => $item) {
-            $quantityValue = BigDecimal::of((string) $item['quantity']);
-            $integerQuantity = (int) (string) $quantityValue;
-            if (! $quantityValue->isEqualTo(BigDecimal::of($integerQuantity))) {
-                throw new RuntimeException('La cantidad de una línea de compra debe ser entera.');
+            /** @var Product|null $product */
+            $product = isset($item['product_id']) ? $products->get((string) $item['product_id']) : null;
+            if (isset($item['product_id']) && ! $product) {
+                throw new RuntimeException('Uno de los productos no pertenece a la empresa.');
             }
-            $quantity = $quantityValue->toScale(4);
+            $quantity = $product
+                ? $this->quantities->normalize($product, $item['quantity'])
+                : BigDecimal::of((string) $item['quantity'])->toScale(ProductQuantityPolicy::SCALE, RoundingMode::Unnecessary);
             $unitCost = BigDecimal::of((string) $item['unit_cost'])->toScale(6, RoundingMode::HalfUp);
             $discount = $this->money($item['discount'] ?? '0');
             $gross = $quantity->multipliedBy($unitCost)->toScale(2, RoundingMode::HalfUp);
@@ -249,8 +259,8 @@ final readonly class PurchaseService
             if (($item['tax_id'] ?? null) && ! $tax) {
                 throw new RuntimeException('Uno de los impuestos no pertenece a la empresa.');
             }
-            $rate = BigDecimal::of((string) ($tax?->percentage ?? 0))->toScale(4, RoundingMode::HalfUp);
-            $lineTax = $lineSubtotal->multipliedBy($rate)->dividedBy(100, 2, RoundingMode::HalfUp);
+            $rate = $this->taxes->rate($tax?->percentage ?? 0);
+            $lineTax = $this->taxes->exclusiveAmount($lineSubtotal, $rate);
             $lineTotal = $lineSubtotal->plus($lineTax)->toScale(2, RoundingMode::HalfUp);
 
             $subtotal = $subtotal->plus($lineSubtotal);
@@ -286,7 +296,7 @@ final readonly class PurchaseService
                     'product_id', 'tax_id', 'warehouse_id', 'line_number', 'description', 'quantity',
                     'unit_cost', 'discount', 'tax_rate', 'subtotal', 'tax_total', 'total',
                 ])->all(),
-                'returned_quantity' => '0.0000',
+                'returned_quantity' => '0.000000',
             ]);
         }
     }
@@ -299,17 +309,6 @@ final readonly class PurchaseService
             ->exists()) {
             throw new RuntimeException('El partner seleccionado no tiene el rol de proveedor activo.');
         }
-    }
-
-    private function inventoryQuantity(mixed $value, string $description): int
-    {
-        $quantity = BigDecimal::of((string) $value);
-        $integer = (int) (string) $quantity;
-        if (! $quantity->isEqualTo(BigDecimal::of($integer))) {
-            throw new RuntimeException("La cantidad inventariable de {$description} debe ser entera.");
-        }
-
-        return $integer;
     }
 
     private function money(mixed $amount): BigDecimal

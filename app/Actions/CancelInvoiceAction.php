@@ -39,14 +39,11 @@ final readonly class CancelInvoiceAction
             ) {
                 $locked->load('items.product');
                 foreach ($locked->items as $item) {
-                    if (! $item->product || $item->product->type !== 'product') {
+                    if (! $item->product || ! $item->product->tracksInventory()) {
                         continue;
                     }
 
-                    $quantity = (int) round((float) $item->quantity);
-                    if ($quantity > 0) {
-                        $this->costingService->returnSaleItem($item, $quantity);
-                    }
+                    $this->costingService->returnSaleItem($item, $item->quantity);
                 }
 
                 $locked->inventory_reversed_at = now();

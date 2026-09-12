@@ -40,11 +40,22 @@ final readonly class ReportingPeriod
         }
 
         $previousTo = $from->subDay();
+        $previousFrom = $previousTo->subDays($days - 1);
+        // Calendar comparisons retain the elapsed portion of the selected period.
+        $comparison = $filters['comparison'] ?? 'previous';
+        if ($comparison === 'week') {
+            $previousFrom = $from->subWeek();
+            $previousTo = $to->subWeek();
+        } elseif (in_array($comparison, ['month', 'quarter', 'year'], true)) {
+            $months = ['month' => 1, 'quarter' => 3, 'year' => 12][$comparison];
+            $previousFrom = $from->subMonthsNoOverflow($months);
+            $previousTo = $to->subMonthsNoOverflow($months);
+        }
 
         return new self(
             $from,
             $to,
-            $previousTo->subDays($days - 1),
+            $previousFrom,
             $previousTo,
             $timezone,
         );
@@ -77,7 +88,7 @@ final readonly class ReportingPeriod
         return [
             'from' => $this->previousFrom->toDateString(),
             'to' => $this->previousTo->toDateString(),
-            'days' => $this->days(),
+            'days' => (int) $this->previousFrom->diffInDays($this->previousTo) + 1,
         ];
     }
 }

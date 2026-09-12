@@ -21,6 +21,7 @@ final class AnalyticsReportRequest extends FormRequest
         $companyId = (string) $this->user()?->company_id;
 
         return [
+            'comparison' => ['sometimes', Rule::in(['previous', 'week', 'month', 'quarter', 'year'])],
             'from' => ['sometimes', 'date_format:Y-m-d', $this->validPeriod()],
             'to' => [
                 'sometimes',

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\Document;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
+use App\Models\PaymentMethod;
 use App\Models\Receivable;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -69,6 +71,264 @@ final readonly class PaymentLedgerService
         });
     }
 
+    /**
+     * Registra el desglose real de un cobro POS sobre un documento ya emitido.
+     *
+     * @param  list<array<string, mixed>>  $tenders
+     * @return Collection<int, Payment>
+     */
+    public function collectForDocument(
+        Document $document,
+        array $tenders,
+        mixed $expectedAmount,
+        string $cashSessionId,
+        ?string $actorId,
+        bool $keepExcessAsAdvance = false,
+    ): Collection {
+        return DB::transaction(function () use ($document, $tenders, $expectedAmount, $cashSessionId, $actorId, $keepExcessAsAdvance): Collection {
+            $locked = Document::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            if ($locked->payments()->where('entry_type', 'receipt')->exists()) {
+                throw new RuntimeException('La venta ya tiene un cobro POS registrado.');
+            }
+
+            $expected = $this->money($expectedAmount);
+            $total = $this->sum($tenders, 'amount');
+            if (! $total->isEqualTo($expected)) {
+                throw new RuntimeException('La suma de los medios de pago no coincide con el importe a cobrar.');
+            }
+
+            $methodIds = collect($tenders)->pluck('payment_method_id')->map(fn (mixed $id): string => (string) $id)->unique();
+            $methods = PaymentMethod::query()
+                ->where('company_id', $locked->company_id)
+                ->where('active', true)
+                ->whereIn('id', $methodIds)
+                ->get()
+                ->keyBy(fn (PaymentMethod $method): string => (string) $method->id);
+            if ($methods->count() !== $methodIds->count()) {
+                throw new RuntimeException('Uno de los medios de pago no existe, está inactivo o pertenece a otra empresa.');
+            }
+
+            $batchId = (string) Str::uuid();
+            $payments = new Collection;
+            foreach ($tenders as $tender) {
+                /** @var PaymentMethod $method */
+                $method = $methods->get((string) $tender['payment_method_id']);
+                $amount = $this->money($tender['amount']);
+                if (! $amount->isPositive()) {
+                    throw new RuntimeException('Cada componente del cobro debe ser mayor que cero.');
+                }
+
+                $reference = trim((string) ($tender['reference'] ?? '')) ?: null;
+                if ($method->requires_reference && $reference === null) {
+                    throw new RuntimeException("{$method->name} requiere una referencia.");
+                }
+
+                $received = array_key_exists('received_amount', $tender)
+                    ? $this->money($tender['received_amount'])
+                    : $amount;
+                if ($received->isLessThan($amount)) {
+                    throw new RuntimeException('El importe recibido no puede ser menor al importe aplicado.');
+                }
+                $change = $method->affects_cash
+                    ? ($keepExcessAsAdvance
+                        ? BigDecimal::zero()->toScale(2)
+                        : $received->minus($amount)->toScale(2, RoundingMode::HalfUp))
+                    : BigDecimal::zero()->toScale(2);
+                $excess = $received->minus($amount)->toScale(2, RoundingMode::HalfUp);
+                if ($keepExcessAsAdvance && $excess->isPositive() && $locked->partner_id === null) {
+                    throw new RuntimeException('Para conservar la diferencia debes seleccionar un cliente.');
+                }
+
+                $payments->push(Payment::query()->create([
+                    'company_id' => $locked->company_id,
+                    'document_id' => $locked->id,
+                    'partner_id' => $locked->partner_id,
+                    'batch_id' => $batchId,
+                    'direction' => 'inbound',
+                    'entry_type' => 'receipt',
+                    'method' => $method->type,
+                    'payment_method_id' => $method->id,
+                    'cash_session_id' => $cashSessionId,
+                    'amount' => (string) $amount,
+                    'received_amount' => (string) ($keepExcessAsAdvance ? $amount : $received),
+                    'change_amount' => (string) $change,
+                    'currency' => $locked->currency,
+                    'reference' => $reference,
+                    'payment_date' => now(),
+                    'created_by' => $actorId,
+                ]));
+
+                if ($keepExcessAsAdvance && $excess->isPositive()) {
+                    $payments->push(Payment::query()->create([
+                        'company_id' => $locked->company_id,
+                        'document_id' => null,
+                        'partner_id' => $locked->partner_id,
+                        'batch_id' => $batchId,
+                        'direction' => 'inbound',
+                        'entry_type' => 'receipt',
+                        'method' => $method->type,
+                        'payment_method_id' => $method->id,
+                        'cash_session_id' => $cashSessionId,
+                        'amount' => (string) $excess,
+                        'received_amount' => (string) $excess,
+                        'change_amount' => '0.00',
+                        'currency' => $locked->currency,
+                        'reference' => $reference,
+                        'notes' => "Saldo a favor generado en la venta {$locked->number}",
+                        'payment_date' => now(),
+                        'created_by' => $actorId,
+                    ]));
+                }
+            }
+
+            $receivables = $locked->receivables()->orderBy('installment_number')->lockForUpdate()->get();
+            if ($receivables->isNotEmpty() && $expected->isPositive()) {
+                $remaining = $expected;
+                $allocations = [];
+                foreach ($receivables as $receivable) {
+                    if (! $remaining->isPositive()) {
+                        break;
+                    }
+                    $available = $this->money($receivable->balance);
+                    $amount = $available->isLessThan($remaining) ? $available : $remaining;
+                    if ($amount->isPositive()) {
+                        $allocations[] = ['receivable_id' => $receivable->id, 'amount' => (string) $amount];
+                        $remaining = $remaining->minus($amount);
+                    }
+                }
+                if ($remaining->isPositive()) {
+                    throw new RuntimeException('El cobro supera el saldo de cartera de la venta.');
+                }
+                $this->distributeAllocations(
+                    (string) $locked->company_id,
+                    $payments->filter(fn (Payment $payment): bool => $payment->document_id !== null)->values(),
+                    $receivables,
+                    $allocations,
+                );
+            }
+
+            return Payment::query()
+                ->where('batch_id', $batchId)
+                ->with(['paymentMethod', 'partner', 'allocations.receivable.document'])
+                ->orderBy('created_at')
+                ->get();
+        });
+    }
+
+    /** @return Collection<int, Payment> */
+    public function creditsForPartner(string $companyId, string $partnerId): Collection
+    {
+        return Payment::query()
+            ->where('company_id', $companyId)
+            ->where('partner_id', $partnerId)
+            ->whereNull('document_id')
+            ->where('direction', 'inbound')
+            ->where('entry_type', 'receipt')
+            ->whereDoesntHave('reversal')
+            ->with(['paymentMethod', 'partner', 'allocations.document', 'allocations.receivable.document', 'reversal'])
+            ->oldest('payment_date')
+            ->get()
+            ->filter(fn (Payment $payment): bool => $this->availableAmount($payment)->isPositive())
+            ->values();
+    }
+
+    /**
+     * @param  list<array{payment_id: string, amount: mixed}>  $rows
+     * @return Collection<int, Payment>
+     */
+    public function applyCreditsToDocument(Document $document, array $rows): Collection
+    {
+        if ($rows === []) {
+            return new Collection;
+        }
+
+        return DB::transaction(function () use ($document, $rows): Collection {
+            $lockedDocument = Document::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            if ($lockedDocument->partner_id === null) {
+                throw new RuntimeException('La venta debe tener un cliente para utilizar saldo a favor.');
+            }
+
+            $ids = collect($rows)->pluck('payment_id')->map(fn (mixed $id): string => (string) $id)->all();
+            $payments = Payment::query()
+                ->where('company_id', $lockedDocument->company_id)
+                ->whereIn('id', $ids)
+                ->whereNull('document_id')
+                ->where('direction', 'inbound')
+                ->where('entry_type', 'receipt')
+                ->with('reversal')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy(fn (Payment $payment): string => (string) $payment->id);
+            if ($payments->count() !== count($ids)) {
+                throw new RuntimeException('Uno o más anticipos no existen o no están disponibles.');
+            }
+
+            $receivables = $lockedDocument->receivables()->orderBy('installment_number')->lockForUpdate()->get();
+            $remainingByReceivable = $receivables->mapWithKeys(
+                fn (Receivable $receivable): array => [(string) $receivable->id => $this->money($receivable->balance)],
+            );
+
+            foreach ($rows as $row) {
+                /** @var Payment $payment */
+                $payment = $payments->get((string) $row['payment_id']);
+                if ((string) $payment->partner_id !== (string) $lockedDocument->partner_id) {
+                    throw new RuntimeException('El anticipo pertenece a otro cliente.');
+                }
+                if ((string) $payment->currency !== (string) $lockedDocument->currency) {
+                    throw new RuntimeException('La moneda del anticipo no coincide con la venta.');
+                }
+
+                $remaining = $this->money($row['amount']);
+                if (! $remaining->isPositive() || $remaining->isGreaterThan($this->availableAmount($payment))) {
+                    throw new RuntimeException('El importe supera el saldo disponible del anticipo.');
+                }
+
+                if ($receivables->isEmpty()) {
+                    PaymentAllocation::query()->create([
+                        'company_id' => $lockedDocument->company_id,
+                        'payment_id' => $payment->id,
+                        'document_id' => $lockedDocument->id,
+                        'amount' => (string) $remaining,
+                        'entry_type' => 'application',
+                    ]);
+
+                    continue;
+                }
+
+                foreach ($receivables as $receivable) {
+                    if (! $remaining->isPositive()) {
+                        break;
+                    }
+                    /** @var BigDecimal $receivableBalance */
+                    $receivableBalance = $remainingByReceivable->get((string) $receivable->id);
+                    if (! $receivableBalance->isPositive()) {
+                        continue;
+                    }
+                    $amount = $receivableBalance->isLessThan($remaining) ? $receivableBalance : $remaining;
+                    PaymentAllocation::query()->create([
+                        'company_id' => $lockedDocument->company_id,
+                        'payment_id' => $payment->id,
+                        'receivable_id' => $receivable->id,
+                        'amount' => (string) $amount,
+                        'entry_type' => 'application',
+                    ]);
+                    $remaining = $remaining->minus($amount);
+                    $remainingByReceivable->put((string) $receivable->id, $receivableBalance->minus($amount));
+                }
+                if ($remaining->isPositive()) {
+                    throw new RuntimeException('El anticipo supera el saldo financiado de la venta.');
+                }
+            }
+
+            $receivables->each(fn (Receivable $receivable) => $this->receivableService->syncReceivable($receivable));
+
+            return $payments->values()->map(fn (Payment $payment): Payment => $payment->fresh([
+                'paymentMethod', 'partner', 'allocations.document', 'allocations.receivable.document', 'reversal',
+            ]));
+        });
+    }
+
     public function allocate(Payment $payment, array $payload): Payment
     {
         return DB::transaction(function () use ($payment, $payload): Payment {
@@ -113,6 +373,9 @@ final readonly class PaymentLedgerService
                 ->orderBy('receivable_id')
                 ->lockForUpdate()
                 ->get();
+            if ($allocations->contains(fn (PaymentAllocation $allocation): bool => $allocation->document_id !== null)) {
+                throw new RuntimeException('Este anticipo fue utilizado en una venta POS y no puede reversarse desde cartera.');
+            }
             $receivables = $this->lockReceivables(
                 (string) $locked->company_id,
                 $allocations->pluck('receivable_id')->all(),
@@ -154,6 +417,15 @@ final readonly class PaymentLedgerService
     public function availableAmount(Payment $payment): BigDecimal
     {
         if ($payment->direction !== 'inbound' || $payment->entry_type !== 'receipt' || $payment->reversal()->exists()) {
+            return BigDecimal::zero()->toScale(2);
+        }
+
+        // Cash invoices do not create receivable installments. Their direct
+        // receipts already settle the document, so the lack of allocations
+        // must not make the same money reusable as an advance. Credit invoices
+        // are allowed through while their initial allocation is being created.
+        if ($payment->document_id !== null
+            && ! Receivable::query()->where('document_id', $payment->document_id)->exists()) {
             return BigDecimal::zero()->toScale(2);
         }
 

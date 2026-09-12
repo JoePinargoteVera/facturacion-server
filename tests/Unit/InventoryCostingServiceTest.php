@@ -11,6 +11,7 @@ use App\Models\InventoryMovement;
 use App\Models\Partner;
 use App\Models\Product;
 use App\Models\ProductCost;
+use App\Models\Warehouse;
 use App\Services\InventoryCostingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -30,7 +31,7 @@ it('calcula promedio ponderado con entradas de costos distintos y conserva valor
     $inventory = Inventory::query()->where('product_id', $product->id)->firstOrFail();
     expect((float) $inventory->average_unit_cost)->toBe(12.0)
         ->and((float) $inventory->inventory_value)->toBe(240.0)
-        ->and($inventory->stock)->toBe(20);
+        ->and((float) $inventory->stock)->toBe(20.0);
 
     $issued = $service->issue($product, 5);
     $inventory->refresh();
@@ -38,7 +39,7 @@ it('calcula promedio ponderado con entradas de costos distintos y conserva valor
     expect($issued['unit_cost'])->toBe('12.000000')
         ->and($issued['cost_total'])->toBe('60.00')
         ->and((float) $issued['movement']->cost_total)->toBe(60.0)
-        ->and($inventory->stock)->toBe(15)
+        ->and((float) $inventory->stock)->toBe(15.0)
         ->and((float) $inventory->average_unit_cost)->toBe(12.0)
         ->and((float) $inventory->inventory_value)->toBe(180.0);
 });
@@ -84,10 +85,54 @@ it('recalcula ajustes de entrada y salida con redondeo decimal determinista', fu
 
     $decrease = $service->adjust($product, 7);
     $inventory->refresh();
-    expect($decrease->quantity_before)->toBe(14)
-        ->and($decrease->quantity_after)->toBe(7)
+    expect((float) $decrease->quantity_before)->toBe(14.0)
+        ->and((float) $decrease->quantity_after)->toBe(7.0)
         ->and((float) $decrease->cost_total)->toBe(43.0)
         ->and((float) $inventory->inventory_value)->toBe(43.0);
+});
+
+it('conserva cantidades fraccionarias exactas cuando el producto las permite', function (): void {
+    [$product] = costingProduct();
+    $product->forceFill(['allow_fractional_quantity' => true])->save();
+
+    $service = app(InventoryCostingService::class);
+    $service->receive($product->refresh(), '1.375', '2.400000');
+    $issued = $service->issue($product->refresh(), '0.125');
+    $inventory = Inventory::query()->where('product_id', $product->id)->firstOrFail();
+
+    expect($inventory->stock)->toBe('1.250000')
+        ->and($issued['movement']->quantity)->toBe('0.125000')
+        ->and($issued['cost_total'])->toBe('0.30');
+});
+
+it('registra mermas con motivo y costo ponderado sin alterar el costo promedio', function (): void {
+    [$product] = costingProduct();
+    $service = app(InventoryCostingService::class);
+    $service->receive($product, '10', '3.250000');
+
+    $result = $service->shrinkage($product->refresh(), '1', null, ['reason' => 'Producto deteriorado']);
+    $inventory = Inventory::query()->where('product_id', $product->id)->firstOrFail();
+
+    expect($result['movement']->type)->toBe('shrinkage')
+        ->and($result['movement']->reason)->toBe('Producto deteriorado')
+        ->and($result['movement']->unit_cost)->toBe('3.250000')
+        ->and($result['movement']->cost_total)->toBe('3.25')
+        ->and($result['movement']->cost_source)->toBe('weighted_average_shrinkage')
+        ->and($inventory->stock)->toBe('9.000000')
+        ->and($inventory->average_unit_cost)->toBe('3.250000')
+        ->and($inventory->inventory_value)->toBe('29.25');
+
+    expect(fn () => $service->shrinkage($product->refresh(), '1'))
+        ->toThrow(RuntimeException::class, 'requiere un motivo');
+});
+
+it('no crea movimientos para servicios ni productos sin control de inventario', function (): void {
+    [$product] = costingProduct();
+    $product->forceFill(['type' => 'service', 'track_inventory' => false])->save();
+
+    expect(fn () => app(InventoryCostingService::class)->receive($product->refresh(), 1, 10))
+        ->toThrow(RuntimeException::class, 'no controla inventario');
+    expect(InventoryMovement::query()->where('product_id', $product->id)->count())->toBe(0);
 });
 
 it('etiqueta como estimado el costo histórico sin promedio disponible', function (): void {
@@ -101,7 +146,7 @@ it('etiqueta como estimado el costo histórico sin promedio disponible', functio
     Inventory::query()->create([
         'id' => (string) Str::uuid(),
         'product_id' => $product->id,
-        'warehouse_id' => null,
+        'warehouse_id' => Warehouse::query()->where('company_id', $product->company_id)->value('id'),
         'stock' => 5,
         'reserved_stock' => 0,
         'average_unit_cost' => 0,
@@ -125,7 +170,7 @@ it('restaura inventario y valor una sola vez al cancelar una factura rechazada',
 
     app(IssueInvoiceAction::class)->execute($document->fresh(['items.product']));
     $inventory = Inventory::query()->where('product_id', $product->id)->firstOrFail();
-    expect($inventory->stock)->toBe(8)
+    expect((float) $inventory->stock)->toBe(8.0)
         ->and(InventoryMovement::query()->where('product_id', $product->id)->count())->toBe(2);
 
     $document->refresh()->forceFill(['status' => 'rejected', 'sri_status' => 'rejected'])->save();
@@ -134,7 +179,7 @@ it('restaura inventario y valor una sola vez al cancelar una factura rechazada',
 
     expect($cancelled->status)->toBe('cancelled')
         ->and($cancelled->inventory_reversed_at)->not->toBeNull()
-        ->and($inventory->stock)->toBe(10)
+        ->and((float) $inventory->stock)->toBe(10.0)
         ->and((float) $inventory->average_unit_cost)->toBe(10.0)
         ->and((float) $inventory->inventory_value)->toBe(100.0)
         ->and(InventoryMovement::query()->where('product_id', $product->id)->count())->toBe(3)
@@ -166,6 +211,14 @@ function costingProduct(): array
         'default_discount_percent' => 0,
         'tax_included' => false,
         'metadata' => [],
+    ]);
+
+    Warehouse::query()->create([
+        'id' => (string) Str::uuid(),
+        'company_id' => $company->id,
+        'name' => 'Bodega principal',
+        'active' => true,
+        'is_default' => true,
     ]);
 
     return [$product, $company];

@@ -22,6 +22,6 @@ final class Warehouse extends Model
 
     protected function casts(): array
     {
-        return ['active' => 'boolean'];
+        return ['active' => 'boolean', 'is_default' => 'boolean'];
     }
 }

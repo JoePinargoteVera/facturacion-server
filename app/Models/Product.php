@@ -29,6 +29,12 @@ class Product extends Model
         'barcode',
         'category_id',
         'type',
+        'base_unit_id',
+        'track_inventory',
+        'allow_fractional_quantity',
+        'track_batches',
+        'track_expiration',
+        'track_serial_numbers',
         'active',
         'default_discount_percent',
         'tax_id',
@@ -38,6 +44,11 @@ class Product extends Model
 
     protected $casts = [
         'active' => 'boolean',
+        'track_inventory' => 'boolean',
+        'allow_fractional_quantity' => 'boolean',
+        'track_batches' => 'boolean',
+        'track_expiration' => 'boolean',
+        'track_serial_numbers' => 'boolean',
         'tax_included' => 'boolean',
         'default_discount_percent' => 'decimal:2',
         'metadata' => 'array',
@@ -53,9 +64,29 @@ class Product extends Model
         return $this->belongsTo(Tax::class);
     }
 
+    public function baseUnit(): BelongsTo
+    {
+        return $this->belongsTo(UnitOfMeasure::class, 'base_unit_id');
+    }
+
+    public function inventories(): HasMany
+    {
+        return $this->hasMany(Inventory::class);
+    }
+
+    public function tracksInventory(): bool
+    {
+        return $this->type === 'product' && (bool) ($this->track_inventory ?? true);
+    }
+
     public function prices(): HasMany
     {
         return $this->hasMany(ProductPrice::class);
+    }
+
+    public function images(): HasMany
+    {
+        return $this->hasMany(ProductImage::class)->orderByDesc('is_primary')->orderBy('sort_order')->orderBy('created_at');
     }
 
     public function latestPrice(): HasOne

@@ -16,6 +16,7 @@ class UserController extends Controller
     public function index()
     {
         $users = User::active()
+            ->with(['roles:id,name'])
             ->where('active', true)
             ->get();
 
@@ -47,6 +48,10 @@ class UserController extends Controller
 
     public function softDelete(mixed $id)
     {
+        if ((string) request()->user()?->id === (string) $id) {
+            return ApiResponse::error('No puedes eliminar tu propio usuario.', null, 422);
+        }
+
         $user = User::active()
             ->where('id', $id)
             ->firstOrFail();

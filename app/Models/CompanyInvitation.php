@@ -19,12 +19,14 @@ final class CompanyInvitation extends Model
 
     protected $guarded = [];
 
-    protected $hidden = ['token_hash'];
+    protected $hidden = ['token_hash', 'invitation_token'];
 
     protected $casts = [
         'expires_at' => 'immutable_datetime',
+        'sent_at' => 'immutable_datetime',
         'accepted_at' => 'immutable_datetime',
         'revoked_at' => 'immutable_datetime',
+        'invitation_token' => 'encrypted',
     ];
 
     public function company(): BelongsTo

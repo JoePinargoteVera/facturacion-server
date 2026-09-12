@@ -27,7 +27,7 @@ final class ReturnPurchaseRequest extends FormRequest
             'reason' => ['required', 'string', 'min:5', 'max:1000'],
             'items' => ['required', 'array', 'min:1', 'max:200'],
             'items.*.purchase_item_id' => ['required', 'uuid', 'distinct'],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999999999'],
+            'items.*.quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0', 'max:999999999999.999999'],
         ];
     }
 
@@ -39,7 +39,7 @@ final class ReturnPurchaseRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'items.*.quantity.integer' => 'La cantidad a devolver debe ser un número entero.',
+            'items.*.quantity.decimal' => 'La cantidad a devolver admite hasta 6 decimales.',
         ];
     }
 }

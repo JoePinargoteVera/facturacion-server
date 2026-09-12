@@ -34,12 +34,12 @@ class AuthorizedInvoiceMail extends Mailable
 
     public function attachments(): array
     {
-        $baseName = 'factura-'.preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) $this->document->number);
+        $number = preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) $this->document->number);
 
         return [
-            Attachment::fromData(fn (): string => $this->ride, $baseName.'-RIDE.pdf')
+            Attachment::fromData(fn (): string => $this->ride, 'RIDE-'.$number.'.pdf')
                 ->withMime('application/pdf'),
-            Attachment::fromData(fn (): string => $this->xml, $baseName.'-autorizado.xml')
+            Attachment::fromData(fn (): string => $this->xml, 'XML-'.$number.'.xml')
                 ->withMime('application/xml'),
         ];
     }

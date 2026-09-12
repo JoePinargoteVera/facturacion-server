@@ -26,7 +26,7 @@ class ProductCost extends Model
     ];
 
     protected $casts = [
-        'cost' => 'decimal:2',
+        'cost' => 'decimal:6',
         'effective_from' => 'datetime',
     ];
 
