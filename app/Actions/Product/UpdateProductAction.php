@@ -16,7 +16,7 @@ class UpdateProductAction
     {
         return DB::transaction(function () use ($product, $data) {
             $nextType = (string) $this->value($data, 'type', $product->type);
-            $nextTracksInventory = $nextType === 'product'
+            $nextTracksInventory = $nextType !== 'service'
                 && (bool) $this->value($data, 'track_inventory', $product->track_inventory ?? true);
             if (! $nextTracksInventory && $product->inventories()
                 ->where(fn ($query) => $query->where('stock', '<>', 0)->orWhere('reserved_stock', '<>', 0))

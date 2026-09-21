@@ -76,7 +76,17 @@ class Product extends Model
 
     public function tracksInventory(): bool
     {
-        return $this->type === 'product' && (bool) ($this->track_inventory ?? true);
+        return $this->type !== 'service' && (bool) ($this->track_inventory ?? true);
+    }
+
+    public function productionOrders(): HasMany
+    {
+        return $this->hasMany(ProductionOrder::class);
+    }
+
+    public function canBeTransformationSource(): bool
+    {
+        return $this->type === 'raw_material' && $this->tracksInventory();
     }
 
     public function prices(): HasMany
@@ -102,5 +112,10 @@ class Product extends Model
     public function latestCost(): HasOne
     {
         return $this->hasOne(ProductCost::class)->latest('created_at');
+    }
+
+    function suppliers() {
+        return $this->belongsToMany(Partner::class, 'product_partner')
+        ->where('partner.type','supplier')->whitTimestamp();
     }
 }

@@ -340,7 +340,13 @@ final readonly class ReportingService
             ->whereDate('expense_date', '<=', $to->toDateString())
             ->when($filters['expense_category_id'] ?? null, fn (Builder $query, string $id) => $query->where('expense_category_id', $id))
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
-            ->when($filters['user_id'] ?? null, fn (Builder $query, string $id) => $query->where('created_by', $id))
+            ->when(
+                $filters['user_id'] ?? null,
+                fn (Builder $query, string $id) => $query->whereHas(
+                    'payments',
+                    fn (Builder $payments) => $payments->where('created_by', $id),
+                ),
+            )
             ->with(['category:id,name', 'partner:id,name'])
             ->get();
         foreach ($expenses as $expense) {

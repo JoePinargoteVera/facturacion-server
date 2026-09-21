@@ -10,6 +10,7 @@ use App\Models\Inventory;
 use App\Models\InventoryMovement;
 use App\Models\Partner;
 use App\Models\Product;
+use App\Models\ProductionOrder;
 use App\Models\Sequence;
 use App\Models\Tax;
 use Brick\Math\BigDecimal;
@@ -467,6 +468,25 @@ class SerializedData
             'movement_date' => optional($movement->movement_date)->toDateTimeString(),
             'created_at' => optional($movement->created_at)->toDateTimeString(),
             'updated_at' => optional($movement->updated_at)->toDateTimeString(),
+        ];
+    }
+
+    public static function serializeProductionOrder(ProductionOrder $productionOrder): array
+    {
+        return [
+            'id' => $productionOrder->id,
+            'company_id' => $productionOrder->company_id,
+            'product_id' => $productionOrder->product_id,
+            'order_number' => $productionOrder->order_number,
+            'available_quantity' => (float) $productionOrder->available_quantity,
+            'produced_quantity' => (float) $productionOrder->produced_quantity,
+            'status' => $productionOrder->status,
+            'started_at' => optional($productionOrder->started_at)->toDateTimeString(),
+            'completed_at' => optional($productionOrder->completed_at)->toDateTimeString(),
+            'notes' => $productionOrder->notes,
+            'created_by' => $productionOrder->created_by,
+            'created_at' => optional($productionOrder->created_at)->toDateTimeString(),
+            'updated_at' => optional($productionOrder->updated_at)->toDateTimeString(),
         ];
     }
 }

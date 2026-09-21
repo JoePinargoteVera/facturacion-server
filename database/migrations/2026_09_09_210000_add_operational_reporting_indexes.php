@@ -20,7 +20,9 @@ return new class extends Migration
         Schema::table('expenses', function (Blueprint $table): void {
             $table->index(['company_id', 'status', 'expense_date'], 'expenses_reporting_status_date_idx');
             $table->index(['company_id', 'partner_id', 'expense_date'], 'expenses_reporting_partner_date_idx');
-            $table->index(['company_id', 'created_by', 'expense_date'], 'expenses_reporting_user_date_idx');
+        });
+        Schema::table('expense_payments', function (Blueprint $table): void {
+            $table->index(['company_id', 'created_by', 'expense_id'], 'expense_payments_reporting_user_expense_idx');
         });
         Schema::table('pos_refunds', fn (Blueprint $table) => $table->index(['company_id', 'processed_at'], 'pos_refunds_reporting_date_idx'));
     }
@@ -28,10 +30,10 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('pos_refunds', fn (Blueprint $table) => $table->dropIndex('pos_refunds_reporting_date_idx'));
+        Schema::table('expense_payments', fn (Blueprint $table) => $table->dropIndex('expense_payments_reporting_user_expense_idx'));
         Schema::table('expenses', function (Blueprint $table): void {
             $table->dropIndex('expenses_reporting_status_date_idx');
             $table->dropIndex('expenses_reporting_partner_date_idx');
-            $table->dropIndex('expenses_reporting_user_date_idx');
         });
         Schema::table('payments', function (Blueprint $table): void {
             $table->dropIndex('payments_reporting_method_date_idx');

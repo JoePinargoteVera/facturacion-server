@@ -22,6 +22,7 @@ final class AnalyticsReportRequest extends FormRequest
 
         return [
             'comparison' => ['sometimes', Rule::in(['previous', 'week', 'month', 'quarter', 'year'])],
+            'view' => ['sometimes', Rule::in(['sales', 'products', 'customers', 'suppliers', 'expenses', 'profitability', 'payments', 'taxes', 'team'])],
             'from' => ['sometimes', 'date_format:Y-m-d', $this->validPeriod()],
             'to' => [
                 'sometimes',

@@ -86,6 +86,9 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
     Route::get('units-of-measure', [UnitOfMeasureController::class, 'index']);
     Route::get('dashboard', [ReportingController::class, 'dashboard'])->middleware('permission:dashboard.view');
     Route::get('reports/analytics', [ReportingController::class, 'analytics'])->middleware('permission:reports.view');
+    Route::get('reports/analytics/export/{format}', [ReportingController::class, 'export'])
+        ->whereIn('format', ['pdf', 'xlsx'])
+        ->middleware('permission:reports.export');
 
     Route::prefix('setup')->group(function () {
         Route::get('companies', [BillingSetupController::class, 'listCompanies']);
@@ -143,6 +146,10 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
         Route::get('/by-barcode/{barcode}', [ProductController::class, 'byBarcode'])->middleware('permission:products.read');
         Route::get('/{id}/inventory', [ProductController::class, 'inventory'])->middleware('permission:inventory.read');
         Route::post('/{id}/inventory/movements', [ProductController::class, 'storeInventoryMovement'])->middleware('permission:inventory.adjust|inventory.move');
+        Route::post('/{id}/production-orders', [ProductController::class, 'createProductionOrder'])->middleware('permission:inventory.adjust');
+        Route::get('/{id}/production-orders', [ProductController::class, 'productionOrders'])->middleware('permission:inventory.read');
+        Route::post('/{id}/production-orders/movements', [ProductController::class, 'multipleStoreInventoryMovementByProductionOrder'])->middleware('permission:inventory.adjust');
+        Route::post('/{id}/production-orders/complete', [ProductController::class, 'completeProductionOrder'])->middleware('permission:inventory.adjust');
         Route::get('/{id}', [ProductController::class, 'show'])->middleware('permission:products.read');
         Route::post('/{product}/images', [ProductImageController::class, 'store'])->middleware('permission:products.update');
         Route::delete('/{product}/images/{image}', [ProductImageController::class, 'destroy'])->middleware('permission:products.update');

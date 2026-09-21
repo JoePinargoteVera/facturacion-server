@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\DocumentItem;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\ExpensePayment;
 use App\Models\Inventory;
 use App\Models\Partner;
 use App\Models\Payable;
@@ -295,6 +296,60 @@ it('compara períodos de calendario y muestra ventas POS pendientes de autorizac
         ->assertOk()->assertJsonPath('data.meta.previous_period.from', '2026-07-01')
         ->assertJsonPath('data.meta.previous_period.to', '2026-07-10');
     $this->withHeaders($headers)->getJson('/api/reports/analytics?comparison=invalid')->assertUnprocessable();
+});
+
+it('filters every reporting projection by the user who issued sales or registered expense payments', function (): void {
+    $context = reportingContext();
+    $headers = reportingHeaders($context['company']->id, ['reports.view']);
+    reportingSale($context, '2026-08-10', 'invoice', '100.00', '115.00', '60.00', '2');
+    $expense = Expense::query()->create([
+        'company_id' => $context['company']->id,
+        'expense_category_id' => $context['expenseCategory']->id,
+        'partner_id' => $context['supplier']->id,
+        'description' => 'Gasto registrado por el usuario',
+        'expense_date' => '2026-08-10',
+        'currency' => 'USD',
+        'subtotal' => '30.00',
+        'tax_total' => '0.00',
+        'total' => '30.00',
+        'paid_amount' => '30.00',
+        'balance' => '0.00',
+        'status' => 'paid',
+    ]);
+    ExpensePayment::query()->create([
+        'company_id' => $context['company']->id,
+        'expense_id' => $expense->id,
+        'amount' => '30.00',
+        'paid_at' => '2026-08-10 10:00:00',
+        'method' => 'cash',
+        'created_by' => $context['user']->id,
+    ]);
+
+    $this->withHeaders($headers)
+        ->getJson('/api/reports/analytics?from=2026-08-10&to=2026-08-10&user_id='.$context['user']->id)
+        ->assertOk()
+        ->assertJsonPath('data.summary.sales.value', 115)
+        ->assertJsonPath('data.summary.expenses.value', 30)
+        ->assertJsonPath('data.rankings.sales_by_user.0.id', $context['user']->id)
+        ->assertJsonPath('data.rankings.expense_categories.0.amount', 30);
+});
+
+it('exports the filtered report as PDF and Excel with the export permission', function (): void {
+    $context = reportingContext();
+    $headers = reportingHeaders($context['company']->id, ['reports.view', 'reports.export']);
+    reportingSale($context, '2026-08-10', 'invoice', '100.00', '115.00', '60.00', '2');
+
+    $this->withHeaders($headers)
+        ->get('/api/reports/analytics/export/pdf?view=products&from=2026-08-01&to=2026-08-31')
+        ->assertOk()
+        ->assertHeader('content-type', 'application/pdf')
+        ->assertHeader('content-disposition', 'attachment; filename="reporte-products-2026-08-01-2026-08-31.pdf"');
+
+    $this->withHeaders($headers)
+        ->get('/api/reports/analytics/export/xlsx?view=products&from=2026-08-01&to=2026-08-31')
+        ->assertOk()
+        ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        ->assertHeader('content-disposition', 'attachment; filename="reporte-products-2026-08-01-2026-08-31.xlsx"');
 });
 
 function reportingContext(): array

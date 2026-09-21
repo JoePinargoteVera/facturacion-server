@@ -105,7 +105,7 @@ final readonly class PurchaseService
                     $item->warehouse_id ?? $locked->warehouse_id,
                     [
                         'reason' => "Recepción de compra {$locked->number}",
-                        'reference_id' => $item->id,
+                        'reference_id' => $item->purchase_id,
                         'reference_type' => PurchaseItem::class,
                         'movement_date' => $payload['received_at'] ?? now(),
                         'cost_source' => 'purchase_receipt',

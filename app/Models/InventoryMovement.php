@@ -35,6 +35,7 @@ class InventoryMovement extends Model
         'reason',
         'reference_id',
         'reference_type',
+        'production_order_id',
         'movement_date',
     ];
 
@@ -56,6 +57,11 @@ class InventoryMovement extends Model
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class);
+    }
+
+    public function productionOrder(): BelongsTo
+    {
+        return $this->belongsTo(ProductionOrder::class);
     }
 
     public function tenantCompanyIdForCreation(): ?string

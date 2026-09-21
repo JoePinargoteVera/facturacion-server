@@ -198,7 +198,7 @@
             @endif
 
             <div class="block">
-                <div class="block-title">Formas de pago</div>
+                {{-- <div class="block-title">Formas de pago</div> --}}
                 <table class="payment">
                     <thead><tr><th class="payment-method">Forma de pago</th><th class="payment-total right">Total</th><th class="payment-term right">Plazo</th></tr></thead>
                     <tbody>

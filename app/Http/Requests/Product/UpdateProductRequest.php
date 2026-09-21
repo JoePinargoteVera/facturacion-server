@@ -39,7 +39,7 @@ class UpdateProductRequest extends FormRequest
                 Rule::unique('products', 'barcode')->ignore($id)->where('company_id', $companyId),
             ],
             'category_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('categories', 'id')->where('company_id', $companyId)],
-            'type' => ['sometimes', 'in:product,service'],
+            'type' => ['sometimes', 'in:product,service,raw_material'],
             'base_unit_id' => ['sometimes', 'required', 'uuid', Rule::exists('units_of_measure', 'id')->where('active', true)],
             'track_inventory' => ['sometimes', 'boolean'],
             'allow_fractional_quantity' => ['sometimes', 'boolean'],
@@ -88,7 +88,7 @@ class UpdateProductRequest extends FormRequest
             $value = fn (string $field): bool => $this->exists($field)
                 ? $this->boolean($field)
                 : (bool) $product->{$field};
-            $tracksInventory = $value('track_inventory') && ($this->input('type', $product->type) === 'product');
+            $tracksInventory = $value('track_inventory') && ($this->input('type', $product->type) !== 'service');
             if (! $tracksInventory && collect(['track_batches', 'track_expiration', 'track_serial_numbers'])->contains($value)) {
                 $validator->errors()->add('track_inventory', 'Lotes, caducidad y series requieren control de inventario.');
             }

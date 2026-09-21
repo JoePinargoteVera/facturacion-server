@@ -47,7 +47,7 @@ class StoreProductRequest extends FormRequest
                 Rule::unique('products', 'barcode')->where('company_id', $this->input('company_id')),
             ],
             'category_id' => ['nullable', 'uuid', Rule::exists('categories', 'id')->where('company_id', $this->user()?->company_id)],
-            'type' => ['nullable', 'in:product,service'],
+            'type' => ['nullable', 'in:product,service,raw_material'],
             'base_unit_id' => ['required', 'uuid', Rule::exists('units_of_measure', 'id')->where('active', true)],
             'track_inventory' => ['required', 'boolean'],
             'allow_fractional_quantity' => ['sometimes', 'boolean'],

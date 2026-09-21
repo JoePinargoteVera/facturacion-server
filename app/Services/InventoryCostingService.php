@@ -280,6 +280,7 @@ final class InventoryCostingService
             'reason' => $context['reason'] ?? null,
             'reference_id' => $context['reference_id'] ?? null,
             'reference_type' => $context['reference_type'] ?? null,
+            'production_order_id' => $context['production_order_id'] ?? null,
             'movement_date' => $context['movement_date'] ?? now(),
         ]);
     }

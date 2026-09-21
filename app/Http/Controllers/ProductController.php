@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Product\CreateProductAction;
+use App\Actions\Inventory\CompleteProductionOrderAction;
 use App\Actions\Product\UpdateProductAction;
 use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Models\Product;
+use App\Models\ProductionOrder;
 use App\Services\InventoryCostingService;
 use App\Support\ApiResponse;
 use App\support\SerializedData;
@@ -108,12 +110,14 @@ class ProductController extends Controller
             'movement_date' => ['nullable', 'date'],
             'min_stock' => ['nullable', 'numeric', 'decimal:0,6', 'min:0'],
             'reserved_stock' => ['nullable', 'numeric', 'decimal:0,6', 'min:0'],
+            'production_order_id' => ['nullable', 'uuid', Rule::exists('production_orders', 'id')->where('product_id', $id)],
         ]);
 
         $quantity = $data['quantity'];
         $warehouseId = $data['warehouse_id'] ?? null;
         $context = [
             'batch' => $data['batch'] ?? null,
+            'production_order_id' => $data['production_order_id'] ?? null,
             'reason' => $data['reason'] ?? null,
             'movement_date' => $data['movement_date'] ?? now(),
             ...array_intersect_key($data, array_flip(['min_stock', 'reserved_stock'])),
@@ -147,6 +151,103 @@ class ProductController extends Controller
         }
 
         return ApiResponse::success('Inventario actualizado con exito', SerializedData::serializeInventoryData($product));
+    }
+
+    public function createProductionOrder(mixed $id, Request $request)
+    {
+        $product = Product::active()->where('id', $id)->firstOrFail();
+
+        if (! $product->canBeTransformationSource()) {
+            throw ValidationException::withMessages(['product' => 'El producto debe ser una materia prima inventariable.']);
+        }
+
+        $data = $request->validate([
+            'available_quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0'],
+            'order_number' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', Rule::in(['draft', 'in_progress'])],
+            'started_at' => ['nullable', 'date'],
+            'completed_at' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $available = $product->inventories()->sum('stock');
+        if ((float) $data['available_quantity'] > (float) $available) {
+            throw ValidationException::withMessages(['available_quantity' => 'La cantidad supera el stock disponible.']);
+        }
+
+        $order = ProductionOrder::query()->create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'company_id' => $product->company_id,
+            'product_id' => $product->id,
+            'created_by' => $request->user()->id,
+            'order_number' => $data['order_number'] ?? ('AJT-'.now()->format('YmdHis')),
+            'available_quantity' => $data['available_quantity'],
+            'produced_quantity' => '0',
+            'status' => $data['status'] ?? 'in_progress',
+            'started_at' => now(),
+            'notes' => $data['notes'] ?? null,
+        ]);
+
+        return ApiResponse::success('Orden de producción creada con exito', SerializedData::serializeProductionOrder($order), 201);
+    }
+
+    public function productionOrders(mixed $id)
+    {
+        $product = Product::active()->where('id', $id)->firstOrFail();
+
+        $orders = $product->productionOrders()
+            ->with(['product:id,name,sku', 'createdBy:id,name,email'])
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn ($order) => SerializedData::serializeProductionOrder($order));
+
+        return ApiResponse::success('Ordenes de producción obtenidas con exito', $orders);
+    }
+
+    public function multipleStoreInventoryMovementByProductionOrder(mixed $id, Request $request, InventoryCostingService $costingService)
+    {
+        $productionOrder = ProductionOrder::where('product_id', $id)->where('status', 'in_progress')->firstOrFail();
+        // $product = Product::active()->where('id', $id)->firstOrFail();
+
+        $data = $request->validate([
+            'movements' => ['required', 'array'],
+            'movements.*.type' => ['required', Rule::in(['in', 'out', 'adjustment', 'shrinkage'])],
+            'movements.*.quantity' => ['required', 'numeric', 'decimal:0,6', 'min:0'],
+            'movements.*.unit_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,6'],
+            'movements.*.warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'movements.*.batch' => ['nullable', 'string', 'max:100'],
+            'movements.*.reason' => ['nullable', 'required_if:movements.*.type,shrinkage', 'string', 'max:255'],
+            'movements.*.movement_date' => ['nullable', 'date'],
+
+        ]);
+
+        foreach ($data['movements'] as $movement) {
+            $movement['production_order_id'] = $productionOrder->id;
+            $this->storeInventoryMovement($id, new Request($movement), $costingService);
+        }
+
+        return ApiResponse::success('Movimientos de inventario procesados con exito');
+
+    }
+
+    public function completeProductionOrder(mixed $id, Request $request, CompleteProductionOrderAction $action): JsonResponse
+    {
+        $order = ProductionOrder::query()->where('id', $id)->firstOrFail();
+        $data = $request->validate([
+            'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0'],
+            'outputs' => ['required', 'array', 'min:1'],
+            'outputs.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('company_id', $request->user()?->company_id)],
+            'outputs.*.quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0'],
+        ]);
+
+        try {
+            $completed = $action->execute($order, $data, (string) $request->user()->id);
+        } catch (RuntimeException $exception) {
+            throw ValidationException::withMessages(['transformation' => $exception->getMessage()]);
+        }
+
+        return ApiResponse::success('Transformación completada con éxito', SerializedData::serializeProductionOrder($completed));
     }
 
     public function edit(mixed $id, UpdateProductRequest $request, UpdateProductAction $action)
