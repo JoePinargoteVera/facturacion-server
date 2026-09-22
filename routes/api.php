@@ -146,6 +146,7 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
         Route::get('/by-barcode/{barcode}', [ProductController::class, 'byBarcode'])->middleware('permission:products.read');
         Route::get('/{id}/inventory', [ProductController::class, 'inventory'])->middleware('permission:inventory.read');
         Route::post('/{id}/inventory/movements', [ProductController::class, 'storeInventoryMovement'])->middleware('permission:inventory.adjust|inventory.move');
+        Route::post('/{id}/inventory/transfers', [ProductController::class, 'transferInventory'])->middleware('permission:inventory.move|inventory.adjust');
         Route::post('/{id}/production-orders', [ProductController::class, 'createProductionOrder'])->middleware('permission:inventory.adjust');
         Route::get('/{id}/production-orders', [ProductController::class, 'productionOrders'])->middleware('permission:inventory.read');
         Route::post('/{id}/production-orders/movements', [ProductController::class, 'multipleStoreInventoryMovementByProductionOrder'])->middleware('permission:inventory.adjust');

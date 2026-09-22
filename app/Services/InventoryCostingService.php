@@ -66,6 +66,32 @@ final class InventoryCostingService
         return $this->withdraw($product, $quantity, $warehouseId, $context, 'out');
     }
 
+    public function transfer(
+        Product $product,
+        mixed $quantity,
+        string $sourceWarehouseId,
+        string $destinationWarehouseId,
+        ?string $reason = null,
+    ): void {
+        $this->assertInventoryTracked($product);
+
+        DB::transaction(function () use ($product, $quantity, $sourceWarehouseId, $destinationWarehouseId, $reason): void {
+            $referenceId = (string) Str::uuid();
+            $context = [
+                'reason' => $reason ?: 'Traspaso entre bodegas',
+                'reference_id' => $referenceId,
+                'reference_type' => 'warehouse_transfer',
+            ];
+            $out = $this->issue($product, $quantity, $sourceWarehouseId, $context);
+
+            $this->receive($product, $quantity, $out['unit_cost'], $destinationWarehouseId, [
+                ...$context,
+                'cost_source' => 'warehouse_transfer',
+                'cost_is_estimated' => $out['estimated'],
+            ]);
+        });
+    }
+
     /** @return array{movement: InventoryMovement, unit_cost: string, cost_total: string, estimated: bool} */
     public function shrinkage(
         Product $product,

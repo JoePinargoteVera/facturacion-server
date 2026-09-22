@@ -14,6 +14,7 @@ use App\Support\ApiResponse;
 use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -35,14 +36,20 @@ class ProductController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
         ]);
         $term = mb_strtolower(trim((string) ($filters['search'] ?? '')));
         $limit = (int) ($filters['limit'] ?? 20);
+        $warehouseId = $filters['warehouse_id'] ?? null;
 
         $products = Product::active()
             ->with(['baseUnit', 'tax:id,name,percentage,sri_code', 'latestPrice', 'images'])
-            ->withSum('inventories as stock_total', 'stock')
-            ->withSum('inventories as reserved_stock_total', 'reserved_stock')
+            ->withSum($warehouseId
+                ? ['inventories as stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
+                : 'inventories as stock_total', 'stock')
+            ->withSum($warehouseId
+                ? ['inventories as reserved_stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
+                : 'inventories as reserved_stock_total', 'reserved_stock')
             ->when($term !== '', function ($query) use ($term): void {
                 $like = "%{$term}%";
                 $query->where(function ($builder) use ($like): void {
@@ -61,11 +68,18 @@ class ProductController extends Controller
 
     public function byBarcode(string $barcode): JsonResponse
     {
+        $warehouseId = request()->validate([
+            'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', request()->user()?->company_id)],
+        ])['warehouse_id'] ?? null;
         $product = Product::active()
             ->where('barcode', trim($barcode))
             ->with(['baseUnit', 'tax:id,name,percentage,sri_code', 'latestPrice', 'images'])
-            ->withSum('inventories as stock_total', 'stock')
-            ->withSum('inventories as reserved_stock_total', 'reserved_stock')
+            ->withSum($warehouseId
+                ? ['inventories as stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
+                : 'inventories as stock_total', 'stock')
+            ->withSum($warehouseId
+                ? ['inventories as reserved_stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
+                : 'inventories as reserved_stock_total', 'reserved_stock')
             ->firstOrFail();
 
         return ApiResponse::success('Producto encontrado', SerializedData::serializeProductForSale($product));
@@ -101,10 +115,12 @@ class ProductController extends Controller
         $product = Product::active()->where('id', $id)->firstOrFail();
 
         $data = $request->validate([
-            'type' => ['required', Rule::in(['in', 'out', 'adjustment', 'shrinkage'])],
+            'type' => ['required', Rule::in(['in', 'out', 'adjustment', 'shrinkage', 'transfer'])],
             'quantity' => ['required', 'numeric', 'decimal:0,6', 'min:0'],
             'unit_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,6'],
             'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'source_warehouse_id' => ['nullable', 'uuid', 'required_if:type,transfer', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'destination_warehouse_id' => ['nullable', 'uuid', 'required_if:type,transfer', 'different:source_warehouse_id', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
             'batch' => ['nullable', 'string', 'max:100'],
             'reason' => ['nullable', 'required_if:type,shrinkage', 'string', 'max:255'],
             'movement_date' => ['nullable', 'date'],
@@ -112,6 +128,10 @@ class ProductController extends Controller
             'reserved_stock' => ['nullable', 'numeric', 'decimal:0,6', 'min:0'],
             'production_order_id' => ['nullable', 'uuid', Rule::exists('production_orders', 'id')->where('product_id', $id)],
         ]);
+
+        if ($data['type'] === 'transfer' && (float) $data['quantity'] <= 0) {
+            throw ValidationException::withMessages(['quantity' => 'La cantidad del traspaso debe ser mayor que cero.']);
+        }
 
         $quantity = $data['quantity'];
         $warehouseId = $data['warehouse_id'] ?? null;
@@ -125,6 +145,13 @@ class ProductController extends Controller
 
         try {
             match ($data['type']) {
+                'transfer' => $costingService->transfer(
+                    $product,
+                    $quantity,
+                    $data['source_warehouse_id'],
+                    $data['destination_warehouse_id'],
+                    $data['reason'] ?? null,
+                ),
                 'in' => $costingService->receive(
                     $product,
                     $quantity,
@@ -151,6 +178,27 @@ class ProductController extends Controller
         }
 
         return ApiResponse::success('Inventario actualizado con exito', SerializedData::serializeInventoryData($product));
+    }
+
+    public function transferInventory(mixed $id, Request $request, InventoryCostingService $costingService)
+    {
+        $product = Product::active()->where('id', $id)->firstOrFail();
+        $data = $request->validate([
+            'source_warehouse_id' => ['required', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'destination_warehouse_id' => ['required', 'uuid', 'different:source_warehouse_id', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
+            'quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $costingService->transfer(
+            $product,
+            $data['quantity'],
+            $data['source_warehouse_id'],
+            $data['destination_warehouse_id'],
+            $data['reason'] ?? null,
+        );
+
+        return ApiResponse::success('Inventario traspasado correctamente', SerializedData::serializeInventoryData($product));
     }
 
     public function createProductionOrder(mixed $id, Request $request)
