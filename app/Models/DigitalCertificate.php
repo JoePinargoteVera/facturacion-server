@@ -21,12 +21,20 @@ class DigitalCertificate extends Model
 
     protected $casts = [
         'expires_at' => 'date',
+        'issued_at' => 'datetime',
         'is_active' => 'boolean',
         'full_chain' => 'boolean',
+        'subject' => 'array',
+        'issuer' => 'array',
     ];
 
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 }

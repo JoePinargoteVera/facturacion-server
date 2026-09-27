@@ -8,6 +8,7 @@ use App\Domain\Catalog\ProductQuantityPolicy;
 use App\Domain\Tax\TaxCalculator;
 use App\Models\PartnerRole;
 use App\Models\Product;
+use App\Models\ProductCost;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
 use App\Models\PurchaseReturn;
@@ -16,6 +17,7 @@ use App\Models\Tax;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 final readonly class PurchaseService
@@ -25,6 +27,8 @@ final readonly class PurchaseService
         private PayableService $payables,
         private ProductQuantityPolicy $quantities,
         private TaxCalculator $taxes,
+        private BusinessPolicyService $businessPolicies,
+        private PurchasePricingService $purchasePricing,
     ) {}
 
     public function create(string $companyId, array $payload): Purchase
@@ -45,6 +49,7 @@ final readonly class PurchaseService
                 'notes' => $payload['notes'] ?? null,
             ]);
             $this->replaceItems($purchase, $lines);
+            $this->rememberSupplierProducts($companyId, (string) $payload['supplier_id'], $lines);
 
             return $purchase->fresh($this->relations());
         });
@@ -73,6 +78,7 @@ final readonly class PurchaseService
                 $locked->save();
                 $locked->items()->delete();
                 $this->replaceItems($locked, $lines);
+                $this->rememberSupplierProducts((string) $locked->company_id, $supplierId, $lines);
             } else {
                 $locked->save();
             }
@@ -94,23 +100,42 @@ final readonly class PurchaseService
                 throw new RuntimeException('La compra no contiene líneas.');
             }
 
+            $policy = $this->businessPolicies->forCompany((string) $locked->company_id);
+            $receivedProducts = [];
             foreach ($items as $item) {
                 if (! $item->product || ! $item->product->tracksInventory()) {
                     continue;
                 }
+                $inventoryUnitCost = $policy['consider_purchase_discount']
+                    ? BigDecimal::of((string) $item->subtotal)
+                        ->dividedBy((string) $item->quantity, 6, RoundingMode::HalfUp)
+                    : BigDecimal::of((string) $item->unit_cost);
                 $this->inventory->receive(
                     $item->product,
                     $item->quantity,
-                    $item->unit_cost,
+                    (string) $inventoryUnitCost,
                     $item->warehouse_id ?? $locked->warehouse_id,
                     [
                         'reason' => "Recepción de compra {$locked->number}",
-                        'reference_id' => $item->purchase_id,
+                        'reference_id' => $item->id,
                         'reference_type' => PurchaseItem::class,
                         'movement_date' => $payload['received_at'] ?? now(),
                         'cost_source' => 'purchase_receipt',
+                        'batch' => $item->batch_code,
+                        'expires_on' => $item->expires_on?->toDateString(),
                     ],
                 );
+                ProductCost::query()->create([
+                    'id' => (string) Str::uuid(),
+                    'product_id' => $item->product_id,
+                    'cost' => $item->unit_cost,
+                    'effective_from' => $payload['received_at'] ?? now(),
+                ]);
+                $receivedProducts[$item->product_id] = $item->product;
+            }
+
+            foreach ($receivedProducts as $product) {
+                $this->purchasePricing->evaluate($locked, $product, $policy);
             }
 
             $locked->forceFill([
@@ -190,6 +215,8 @@ final readonly class PurchaseService
                         'reference_type' => PurchaseReturn::class,
                         'movement_date' => $payload['return_date'],
                         'cost_source' => 'purchase_return',
+                        'batch' => $item->batch_code,
+                        'allow_expired' => true,
                     ]);
                 }
 
@@ -295,8 +322,24 @@ final readonly class PurchaseService
                 ...collect($line)->only([
                     'product_id', 'tax_id', 'warehouse_id', 'line_number', 'description', 'quantity',
                     'unit_cost', 'discount', 'tax_rate', 'subtotal', 'tax_total', 'total',
+                    'batch_code', 'expires_on',
                 ])->all(),
                 'returned_quantity' => '0.000000',
+            ]);
+        }
+    }
+
+    private function rememberSupplierProducts(string $companyId, string $supplierId, array $lines): void
+    {
+        $productIds = collect($lines)->pluck('product_id')->filter()->unique()->values();
+        foreach ($productIds as $productId) {
+            DB::table('product_partner')->insertOrIgnore([
+                'id' => (string) Str::uuid(),
+                'company_id' => $companyId,
+                'product_id' => $productId,
+                'partner_id' => $supplierId,
+                'created_at' => now(),
+                'updated_at' => now(),
             ]);
         }
     }

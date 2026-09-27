@@ -23,7 +23,7 @@ final class CashSessionController extends Controller
     public function index(Request $request): JsonResponse
     {
         $sessions = CashSession::query()
-            ->with(['register.warehouse', 'cashier:id,name'])
+            ->with(['register.warehouse', 'cashier:id,name', 'opener:id,name', 'closingRequester:id,name', 'closer:id,name', 'approver:id,name'])
             ->when($request->filled('status'), fn ($query) => $query->where('status', $request->query('status')))
             ->when($request->filled('cash_register_id'), fn ($query) => $query->where('cash_register_id', $request->query('cash_register_id')))
             ->latest('opened_at')->limit(200)->get();

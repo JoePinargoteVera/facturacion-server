@@ -169,7 +169,6 @@ class BillingSetupController extends Controller
         } catch (Throwable $e) {
             return response()->json([
                 'message' => 'No se pudo registrar el certificado digital.',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -293,6 +292,11 @@ class BillingSetupController extends Controller
             'company_id' => $certificate->company_id,
             'alias' => $certificate->alias,
             'keystore_type' => $certificate->keystore_type,
+            'fingerprint' => $certificate->fingerprint,
+            'serial_number' => $certificate->serial_number,
+            'subject' => $certificate->subject,
+            'issuer' => $certificate->issuer,
+            'issued_at' => optional($certificate->issued_at)->toDateTimeString(),
             'full_chain' => (bool) $certificate->full_chain,
             'is_active' => (bool) $certificate->is_active,
             'expires_at' => optional($certificate->expires_at)->toDateString(),

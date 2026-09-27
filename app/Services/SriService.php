@@ -217,6 +217,11 @@ class SriService
 
     public function signXml(Document $doc, string $xml): string
     {
+        $certificate = app(DigitalCertificateService::class)->findActiveForCompany((string) $doc->company_id);
+        if ($certificate && $doc->certificate_id !== $certificate->id) {
+            $doc->forceFill(['certificate_id' => $certificate->id])->save();
+        }
+
         $signerMaterial = $this->companyCertificateService->resolveSignerMaterialForCompany((string) $doc->company_id);
 
         return $this->xmlSigner->sign($xml, $signerMaterial);

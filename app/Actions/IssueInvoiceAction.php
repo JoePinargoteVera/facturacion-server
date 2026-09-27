@@ -183,6 +183,7 @@ class IssueInvoiceAction
             $cost = $this->costingService->issue($product, $item->quantity, $document->warehouse_id, [
                 'reason' => 'Venta por factura',
                 'reference_id' => $document->id,
+                'document_item_id' => $item->id,
                 'reference_type' => Document::class,
                 'movement_date' => now(),
             ]);

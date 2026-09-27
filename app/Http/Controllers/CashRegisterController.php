@@ -14,7 +14,10 @@ final class CashRegisterController extends Controller
 {
     public function index(): JsonResponse
     {
-        $registers = CashRegister::query()->with('warehouse:id,name')->orderByDesc('active')->orderBy('name')->get();
+        $registers = CashRegister::query()->with('warehouse:id,name')
+            ->withExists(['sessions as occupied' => fn ($query) => $query
+                ->whereIn('status', [CashSessionStatus::Open->value, CashSessionStatus::Closing->value])])
+            ->orderByDesc('active')->orderBy('name')->get();
 
         return response()->json(['data' => CashRegisterResource::collection($registers)->resolve()]);
     }

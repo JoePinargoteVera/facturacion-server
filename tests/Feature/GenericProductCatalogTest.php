@@ -35,6 +35,7 @@ it('busca el catalogo por servidor y resuelve codigos exactos dentro del tenant'
         'type' => 'product',
         'base_unit_id' => '00000000-0000-0000-0000-000000000002',
         'track_inventory' => true,
+        'minimum_stock' => 0,
         'allow_fractional_quantity' => true,
         'price' => '1.234567',
     ])->assertCreated()
@@ -87,6 +88,33 @@ it('administra hasta cinco imagenes por producto', function (): void {
     ])->assertUnprocessable()->assertJsonValidationErrors(['image'], 'error');
 
     expect($product->images()->count())->toBe(5);
+});
+
+it('crea un producto con su foto en una sola solicitud', function (): void {
+    Storage::fake('public');
+    [$company, $headers] = genericCatalogIdentity();
+
+    $response = $this->withHeaders($headers)->post('/api/products', [
+        'name' => 'Producto con foto',
+        'type' => 'product',
+        'track_inventory' => '1',
+        'minimum_stock' => '2',
+        'image' => UploadedFile::fake()->image('producto.jpg'),
+    ])->assertCreated()->assertJsonCount(1, 'data.images');
+
+    $product = Product::query()->where('company_id', $company->id)->findOrFail($response->json('data.id'));
+    expect($product->images()->count())->toBe(1);
+    Storage::disk('public')->assertExists($product->images()->firstOrFail()->path);
+});
+
+it('pagina la búsqueda de productos para el selector móvil', function (): void {
+    [$company, $headers] = genericCatalogIdentity();
+    foreach (['Producto Alfa', 'Producto Beta'] as $name) {
+        Product::query()->create(['company_id' => $company->id, 'name' => $name, 'type' => 'product', 'active' => true]);
+    }
+
+    $this->withHeaders($headers)->getJson('/api/products/search?limit=1&page=2')
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Producto Beta');
 });
 
 /** @return array{Company, array<string, string>} */

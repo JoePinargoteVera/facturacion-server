@@ -58,6 +58,11 @@ final class CashSession extends Model
         return $this->belongsTo(User::class, 'closed_by');
     }
 
+    public function closingRequester(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closing_requested_by');
+    }
+
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');

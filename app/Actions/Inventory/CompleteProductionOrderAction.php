@@ -78,6 +78,8 @@ final class CompleteProductionOrderAction
                     'reference_type' => ProductionOrder::class,
                     'reason' => 'Producto resultante de transformación',
                     'cost_source' => 'production_allocation',
+                    'batch' => $line['batch_code'] ?? null,
+                    'expires_on' => $line['expires_on'] ?? null,
                 ]);
             }
 

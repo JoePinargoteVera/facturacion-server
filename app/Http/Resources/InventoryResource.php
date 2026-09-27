@@ -26,6 +26,8 @@ final class InventoryResource extends JsonResource
             'product_id' => $this->product_id,
             'product_name' => $this->product?->name,
             'product_type' => $this->product?->type,
+            'track_batches' => (bool) $this->product?->track_batches,
+            'track_expiration' => (bool) $this->product?->track_expiration,
             'category_id' => $this->product?->category_id,
             'category_name' => $this->product?->category?->name,
             'sku' => $this->product?->sku,

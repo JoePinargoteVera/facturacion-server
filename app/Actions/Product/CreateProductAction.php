@@ -3,7 +3,6 @@
 namespace App\Actions\Product;
 
 use App\Models\Product;
-use App\Models\ProductCost;
 use App\Models\ProductPrice;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +24,7 @@ class CreateProductAction
                 'type' => $data['type'] ?? 'product',
                 'base_unit_id' => $data['base_unit_id'],
                 'track_inventory' => $data['track_inventory'],
+                'minimum_stock' => $data['minimum_stock'] ?? 0,
                 'allow_fractional_quantity' => $data['allow_fractional_quantity'] ?? false,
                 'track_batches' => $data['track_batches'] ?? false,
                 'track_expiration' => $data['track_expiration'] ?? false,
@@ -46,15 +46,6 @@ class CreateProductAction
                     'starts_at' => $data['price_starts_at'] ?? null,
                     'ends_at' => $data['price_ends_at'] ?? null,
                     'active' => true,
-                ]);
-            }
-
-            if (array_key_exists('cost', $data) && $data['cost'] !== null) {
-                ProductCost::query()->create([
-                    'id' => (string) Str::uuid(),
-                    'product_id' => $product->id,
-                    'cost' => $data['cost'],
-                    'effective_from' => $data['effective_from'] ?? now(),
                 ]);
             }
 

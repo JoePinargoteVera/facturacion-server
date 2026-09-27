@@ -10,11 +10,13 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
+        "appwrite/appwrite": "13.0",
         "barryvdh/laravel-dompdf": "3.1.2",
         "brick/math": "^0.14",
         "laravel/framework": "^12.0",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^2.10.1",
+        "minishlink/web-push": "^11.0",
         "phpoffice/phpspreadsheet": "^5.9",
         "tymon/jwt-auth": "^2.3"
     },

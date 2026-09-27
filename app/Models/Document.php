@@ -57,6 +57,11 @@ class Document extends Model
         return $this->belongsTo(Company::class);
     }
 
+    public function certificate(): BelongsTo
+    {
+        return $this->belongsTo(DigitalCertificate::class, 'certificate_id');
+    }
+
     public function partner(): BelongsTo
     {
         return $this->belongsTo(Partner::class);

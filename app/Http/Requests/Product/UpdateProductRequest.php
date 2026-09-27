@@ -42,6 +42,7 @@ class UpdateProductRequest extends FormRequest
             'type' => ['sometimes', 'in:product,service,raw_material'],
             'base_unit_id' => ['sometimes', 'required', 'uuid', Rule::exists('units_of_measure', 'id')->where('active', true)],
             'track_inventory' => ['sometimes', 'boolean'],
+            'minimum_stock' => ['sometimes', 'required', 'numeric', 'decimal:0,6', 'gte:0'],
             'allow_fractional_quantity' => ['sometimes', 'boolean'],
             'track_batches' => ['sometimes', 'boolean'],
             'track_expiration' => ['sometimes', 'boolean'],
@@ -56,7 +57,7 @@ class UpdateProductRequest extends FormRequest
             'price_starts_at' => ['sometimes', 'nullable', 'date'],
             'price_ends_at' => ['sometimes', 'nullable', 'date', 'after_or_equal:price_starts_at'],
             'currency' => ['sometimes', 'nullable', 'string', 'max:5'],
-            'cost' => ['sometimes', 'nullable', 'numeric', 'decimal:0,6', 'gte:0'],
+            'cost' => ['prohibited'],
             'effective_from' => ['sometimes', 'nullable', 'date'],
         ];
     }
@@ -97,6 +98,10 @@ class UpdateProductRequest extends FormRequest
             }
             if ($value('track_serial_numbers') && $value('allow_fractional_quantity')) {
                 $validator->errors()->add('track_serial_numbers', 'Los productos serializados no admiten cantidades fraccionarias.');
+            }
+            if ($this->filled('minimum_stock') && ! $value('allow_fractional_quantity')
+                && ! preg_match('/^\d+(?:\.0{1,6})?$/', (string) $this->input('minimum_stock'))) {
+                $validator->errors()->add('minimum_stock', 'El stock mínimo debe ser entero si el producto no admite fracciones.');
             }
         });
     }

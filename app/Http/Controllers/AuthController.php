@@ -121,11 +121,15 @@ class AuthController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'date_of_birth' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'phone' => ['nullable', 'string', 'max:30'],
         ]);
 
         $user->forceFill([
             'name' => trim($data['name']),
             'email' => Str::lower($data['email']),
+            'date_of_birth' => array_key_exists('date_of_birth', $data) ? $data['date_of_birth'] : $user->date_of_birth,
+            'phone' => array_key_exists('phone', $data) ? (isset($data['phone']) ? trim($data['phone']) : null) : $user->phone,
         ])->save();
         $user->loadMissing('roles.permissions');
 
@@ -337,6 +341,9 @@ class AuthController extends Controller
             'company_id' => $user->company_id,
             'name' => $user->name,
             'email' => $user->email,
+            'date_of_birth' => $user->date_of_birth?->toDateString(),
+            'phone' => $user->phone,
+            'created_at' => $user->created_at?->toIso8601String(),
             'active' => (bool) $user->active,
             'roles' => $roles,
             'role_names' => $roleNames,

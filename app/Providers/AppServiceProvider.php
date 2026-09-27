@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Contracts\DigitalCertificateStorage;
+use App\Services\Storage\AppwriteDigitalCertificateStorage;
 use App\Tenancy\TenantContext;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -23,6 +25,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(TenantContext::class);
+        $this->app->singleton(DigitalCertificateStorage::class, AppwriteDigitalCertificateStorage::class);
     }
 
     /**

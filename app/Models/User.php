@@ -35,6 +35,8 @@ class User extends Authenticatable implements JWTSubject
         'company_id',
         'name',
         'email',
+        'date_of_birth',
+        'phone',
         'password',
         'active',
     ];
@@ -60,6 +62,7 @@ class User extends Authenticatable implements JWTSubject
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'active' => 'boolean',
+            'date_of_birth' => 'date',
         ];
     }
 

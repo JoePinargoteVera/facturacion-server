@@ -3,7 +3,6 @@
 namespace App\Actions\Product;
 
 use App\Models\Product;
-use App\Models\ProductCost;
 use App\Models\ProductPrice;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +28,16 @@ class UpdateProductAction
                 throw new RuntimeException('No se puede cambiar la unidad base mientras exista stock.');
             }
 
+            $nextBatches = (bool) $this->value($data, 'track_batches', $product->track_batches);
+            if ($nextBatches !== (bool) $product->track_batches
+                && $product->inventories()->where('stock', '<>', 0)->exists()) {
+                throw new RuntimeException('Para cambiar el control por lotes primero debe quedar el stock en cero.');
+            }
+            if ((bool) $this->value($data, 'track_expiration', $product->track_expiration) !== (bool) $product->track_expiration
+                && $product->inventories()->where('stock', '<>', 0)->exists()) {
+                throw new RuntimeException('Para cambiar el control de vencimiento primero debe quedar el stock en cero.');
+            }
+
             $product->fill([
                 'name' => $this->value($data, 'name', $product->name),
                 'description' => $this->value($data, 'description', $product->description),
@@ -38,6 +47,7 @@ class UpdateProductAction
                 'type' => $nextType,
                 'base_unit_id' => $this->value($data, 'base_unit_id', $product->base_unit_id),
                 'track_inventory' => $nextTracksInventory,
+                'minimum_stock' => $this->value($data, 'minimum_stock', $product->minimum_stock),
                 'allow_fractional_quantity' => $this->value($data, 'allow_fractional_quantity', $product->allow_fractional_quantity),
                 'track_batches' => $this->value($data, 'track_batches', $product->track_batches),
                 'track_expiration' => $this->value($data, 'track_expiration', $product->track_expiration),
@@ -60,15 +70,6 @@ class UpdateProductAction
                     'starts_at' => $data['price_starts_at'] ?? null,
                     'ends_at' => $data['price_ends_at'] ?? null,
                     'active' => true,
-                ]);
-            }
-
-            if (array_key_exists('cost', $data) && $data['cost'] !== null) {
-                ProductCost::query()->create([
-                    'id' => (string) Str::uuid(),
-                    'product_id' => $product->id,
-                    'cost' => $data['cost'],
-                    'effective_from' => $data['effective_from'] ?? now(),
                 ]);
             }
 

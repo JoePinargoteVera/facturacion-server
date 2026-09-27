@@ -20,6 +20,8 @@ final class InventoryCostingService
     public function __construct(
         private readonly ProductQuantityPolicy $quantities,
         private readonly WarehouseSelectionService $warehouses,
+        private readonly InventoryLotService $lots,
+        private readonly BusinessNotificationService $notifications,
     ) {}
 
     /** @param array<string, mixed> $context */
@@ -48,11 +50,14 @@ final class InventoryCostingService
 
             $this->updateInventoryCost($inventory, $product, $after, $average, $estimated, $context);
 
-            return $this->movement($product, $warehouseId, 'in', $quantity, $before, $after, $incomingCost, [
+            $movement = $this->movement($product, $warehouseId, 'in', $quantity, $before, $after, $incomingCost, [
                 ...$context,
                 'cost_source' => $context['cost_source'] ?? 'purchase_receipt',
                 'cost_is_estimated' => $estimated,
             ]);
+            $this->lots->receive($product, $warehouseId, $quantity, $movement, $context);
+
+            return $movement;
         });
     }
 
@@ -81,14 +86,19 @@ final class InventoryCostingService
                 'reason' => $reason ?: 'Traspaso entre bodegas',
                 'reference_id' => $referenceId,
                 'reference_type' => 'warehouse_transfer',
+                'allow_expired' => true,
             ];
             $out = $this->issue($product, $quantity, $sourceWarehouseId, $context);
 
-            $this->receive($product, $quantity, $out['unit_cost'], $destinationWarehouseId, [
-                ...$context,
-                'cost_source' => 'warehouse_transfer',
-                'cost_is_estimated' => $out['estimated'],
-            ]);
+            foreach ($out['lots'] ?: [['quantity' => (string) $quantity, 'batch' => null, 'expires_on' => null]] as $lot) {
+                $this->receive($product, $lot['quantity'], $out['unit_cost'], $destinationWarehouseId, [
+                    ...$context,
+                    'batch' => $lot['batch'],
+                    'expires_on' => $lot['expires_on'],
+                    'cost_source' => 'warehouse_transfer',
+                    'cost_is_estimated' => $out['estimated'],
+                ]);
+            }
         });
     }
 
@@ -107,6 +117,7 @@ final class InventoryCostingService
         return $this->withdraw($product, $quantity, $warehouseId, [
             ...$context,
             'reason' => $reason,
+            'allow_expired' => true,
             'cost_source' => $context['cost_source'] ?? 'weighted_average_shrinkage',
         ], 'shrinkage');
     }
@@ -141,12 +152,23 @@ final class InventoryCostingService
                 'cost_source' => $context['cost_source'] ?? 'weighted_average',
                 'cost_is_estimated' => $estimated,
             ]);
+            $lots = $this->lots->issue($product, $warehouseId, $quantity, $movement, $context);
+            $minimum = BigDecimal::of((string) ($inventory->min_stock ?? 0));
+            if ($minimum->isPositive() && $before->isGreaterThan($minimum)
+                && $after->isLessThanOrEqualTo($minimum)) {
+                $this->notifications->publish((string) $product->company_id, 'low_stock',
+                    'Stock mínimo alcanzado',
+                    "{$product->name}: quedan {$after} unidades en la bodega después del movimiento.",
+                    "low_stock:{$movement->id}",
+                    ['product_id' => $product->id, 'warehouse_id' => $warehouseId]);
+            }
 
             return [
                 'movement' => $movement,
                 'unit_cost' => (string) $average->toScale(6, RoundingMode::HalfUp),
                 'cost_total' => (string) $average->multipliedBy($quantity)->toScale(2, RoundingMode::HalfUp),
                 'estimated' => $estimated,
+                'lots' => $lots,
             ];
         });
     }
@@ -185,11 +207,20 @@ final class InventoryCostingService
 
             $this->updateInventoryCost($inventory, $product, $targetQuantity, $average, $estimated, $context);
 
-            return $this->movement($product, $warehouseId, 'adjustment', $delta->abs(), $before, $targetQuantity, $movementCost, [
+            $movement = $this->movement($product, $warehouseId, 'adjustment', $delta->abs(), $before, $targetQuantity, $movementCost, [
                 ...$context,
                 'cost_source' => $context['cost_source'] ?? 'manual_adjustment',
                 'cost_is_estimated' => $estimated,
             ]);
+            if ($delta->isPositive()) {
+                $this->lots->receive($product, $warehouseId, $delta, $movement, $context);
+            } elseif ($delta->isNegative()) {
+                $this->lots->issue($product, $warehouseId, $delta->abs(), $movement, [
+                    ...$context, 'allow_expired' => true,
+                ]);
+            }
+
+            return $movement;
         });
     }
 
@@ -203,13 +234,25 @@ final class InventoryCostingService
         $hasSnapshot = $item->unit_cost_snapshot !== null;
         $unitCost = $hasSnapshot ? $item->unit_cost_snapshot : $item->product->latestCost?->cost ?? 0;
 
-        return $this->receive($item->product, $quantity, $unitCost, $warehouseId, [
+        $context = [
             'reason' => 'Devolución de venta',
             'reference_id' => $item->id,
             'reference_type' => DocumentItem::class,
             'cost_source' => $hasSnapshot ? 'sale_return_snapshot' : 'legacy_product_cost',
             'cost_is_estimated' => ! $hasSnapshot || (bool) $item->cost_snapshot_estimated,
-        ]);
+            'allow_expired' => true,
+        ];
+        $allocations = $item->product->track_batches
+            ? $this->lots->saleReturnAllocations($item, $this->quantities->normalize($item->product, $quantity))
+            : [['quantity' => (string) $quantity, 'batch' => null, 'expires_on' => null]];
+        $movement = null;
+        foreach ($allocations as $lot) {
+            $movement = $this->receive($item->product, $lot['quantity'], $unitCost, $warehouseId, [
+                ...$context, 'batch' => $lot['batch'], 'expires_on' => $lot['expires_on'],
+            ]);
+        }
+
+        return $movement;
     }
 
     private function lockInventory(Product $product, ?string $warehouseId): Inventory
@@ -228,7 +271,7 @@ final class InventoryCostingService
             'warehouse_id' => $warehouseId,
             'stock' => 0,
             'reserved_stock' => 0,
-            'min_stock' => null,
+            'min_stock' => $product->minimum_stock ?? 0,
             'average_unit_cost' => '0.000000',
             'inventory_value' => '0.00',
             'cost_is_estimated' => false,

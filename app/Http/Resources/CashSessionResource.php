@@ -25,8 +25,11 @@ final class CashSessionResource extends JsonResource
             'opening_amount' => (string) $this->opening_amount,
             'opened_at' => $this->opened_at?->toISOString(),
             'opening_notes' => $this->opening_notes,
+            'opener' => $this->whenLoaded('opener', fn (): ?array => $this->opener ? ['id' => $this->opener->id, 'name' => $this->opener->name] : null),
             'closing_started_at' => $this->closing_started_at?->toISOString(),
+            'closing_requester' => $this->whenLoaded('closingRequester', fn (): ?array => $this->closingRequester ? ['id' => $this->closingRequester->id, 'name' => $this->closingRequester->name] : null),
             'closed_at' => $this->closed_at?->toISOString(),
+            'closer' => $this->whenLoaded('closer', fn (): ?array => $this->closer ? ['id' => $this->closer->id, 'name' => $this->closer->name] : null),
             'expected_cash' => ($hasClosingCount || $canViewExpected)
                 ? (string) ($this->expected_cash ?? app(CashSessionService::class)->expectedCash($this->resource))
                 : null,
@@ -36,7 +39,7 @@ final class CashSessionResource extends JsonResource
             'count_breakdown' => $hasClosingCount ? ($this->count_breakdown ?? []) : [],
             'difference_reason' => $hasClosingCount ? $this->difference_reason : null,
             'approved_at' => $this->approved_at?->toISOString(),
-            'approver' => $this->whenLoaded('approver', fn (): array => ['id' => $this->approver->id, 'name' => $this->approver->name]),
+            'approver' => $this->whenLoaded('approver', fn (): ?array => $this->approver ? ['id' => $this->approver->id, 'name' => $this->approver->name] : null),
             'register' => new CashRegisterResource($this->whenLoaded('register')),
             'cashier' => $this->whenLoaded('cashier', fn (): array => [
                 'id' => $this->cashier->id,

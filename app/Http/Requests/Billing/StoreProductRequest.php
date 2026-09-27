@@ -31,7 +31,7 @@ class StoreProductRequest extends FormRequest
                 Rule::exists('categories', 'id')->where('company_id', $this->user()?->company_id),
             ],
             'price' => ['nullable', 'numeric', 'decimal:0,6', 'gte:0'],
-            'cost' => ['nullable', 'numeric', 'decimal:0,6', 'gte:0'],
+            'cost' => ['prohibited'],
             'is_service' => ['nullable', 'boolean'],
             'base_unit_id' => ['required', 'uuid', Rule::exists('units_of_measure', 'id')->where('active', true)],
             'track_inventory' => ['required', 'boolean'],

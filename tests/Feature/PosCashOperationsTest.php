@@ -34,6 +34,36 @@ beforeEach(function (): void {
     Queue::fake();
 });
 
+it('mantiene turnos simultaneos en cajas distintas y cada cajero ve su propio turno', function (): void {
+    $context = posCashContext();
+    $otherUser = User::query()->create([
+        'company_id' => $context['company']->id, 'name' => 'Segundo cajero',
+        'email' => Str::lower(Str::random(10)).'@example.test',
+        'password' => Hash::make('secret123'), 'active' => true,
+    ]);
+    $otherUser->roles()->sync($context['user']->roles->pluck('id'));
+    $otherWarehouse = Warehouse::query()->create([
+        'company_id' => $context['company']->id, 'name' => 'Segunda bodega', 'active' => true,
+    ]);
+    $otherRegister = CashRegister::query()->create([
+        'company_id' => $context['company']->id, 'warehouse_id' => $otherWarehouse->id,
+        'name' => 'Caja 2', 'code' => 'POS-02', 'active' => true,
+    ]);
+
+    $first = $this->withHeaders(posCashHeaders($context['user']))->postJson('/api/cash-sessions/open', [
+        'cash_register_id' => $context['register']->id, 'opening_amount' => '10.00',
+    ])->assertCreated()->json('data.id');
+    $second = $this->withHeaders(posCashHeaders($otherUser))->postJson('/api/cash-sessions/open', [
+        'cash_register_id' => $otherRegister->id, 'opening_amount' => '20.00',
+    ])->assertCreated()->json('data.id');
+
+    $this->withHeaders(posCashHeaders($context['user']))->getJson('/api/pos/setup')
+        ->assertOk()->assertJsonPath('data.session.id', $first);
+    $this->withHeaders(posCashHeaders($otherUser))->getJson('/api/pos/setup')
+        ->assertOk()->assertJsonPath('data.session.id', $second);
+    expect(CashSession::query()->where('status', 'open')->count())->toBe(2);
+});
+
 it('expone la configuración de crédito de la empresa en el setup del POS', function (): void {
     $context = posCashContext();
 

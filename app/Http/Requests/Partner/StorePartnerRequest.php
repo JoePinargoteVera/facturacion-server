@@ -14,7 +14,7 @@ class StorePartnerRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $identificationType = $this->input('identification_type');
+        $identificationType = $this->input('identification_type') ?: 'ci';
 
         if ($identificationType === 'cedula') {
             $identificationType = 'ci';
@@ -40,7 +40,7 @@ class StorePartnerRequest extends FormRequest
             'roles' => ['required', 'array', 'min:1', 'max:2'],
             'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
             'name' => ['required', 'string', 'max:255'],
-            'identification_type' => ['nullable', 'in:ci,ruc,passport'],
+            'identification_type' => ['required', 'in:ci,ruc,passport'],
             'identification' => ['nullable', 'string', 'max:20'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],

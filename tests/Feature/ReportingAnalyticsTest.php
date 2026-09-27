@@ -232,6 +232,8 @@ it('calcula una verdad conocida con comparación COGS cobros obligaciones y zona
 
     $this->withHeaders($headers)->getJson('/api/dashboard'.$query)->assertOk()
         ->assertJsonPath('data.summary.sales.value', 138)
+        ->assertJsonPath('data.chart_data.period.days', 7)
+        ->assertJsonPath('data.chart_data.sales_by_category.0.revenue', 20)
         ->assertJsonPath('data.highlights.products.0.name', 'Producto analítico');
 });
 

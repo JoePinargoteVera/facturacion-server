@@ -22,6 +22,13 @@ return [
         'key' => env('RESEND_API_KEY'),
     ],
 
+    'appwrite' => [
+        'project_id' => env('APPWRITE_PROJECT_ID'),
+        'endpoint' => env('APPWRITE_API_ENDPOINT'),
+        'api_key' => env('APPWRITE_API_KEY'),
+        'bucket_id' => env('APPWRITE_BUCKET_ID'),
+    ],
+
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),
@@ -48,6 +55,12 @@ return [
         'soap_connection_timeout' => (int) env('SRI_SOAP_CONNECTION_TIMEOUT', 15),
     ],
 
+    'web_push' => [
+        'subject' => env('WEB_PUSH_SUBJECT'),
+        'public_key' => env('WEB_PUSH_PUBLIC_KEY'),
+        'private_key' => env('WEB_PUSH_PRIVATE_KEY'),
+    ],
+
     'xml_signer' => [
         'url' => env('XML_SIGNER_URL', 'http://localhost:8081'),
         'timeout' => (int) env('XML_SIGNER_TIMEOUT', 20),
@@ -63,6 +76,9 @@ return [
         'full_chain' => filter_var(env('XML_SIGNER_FULL_CHAIN', true), FILTER_VALIDATE_BOOL),
         'request_crypto_enabled' => filter_var(env('XML_SIGNER_REQUEST_CRYPTO_ENABLED', true), FILTER_VALIDATE_BOOL),
         'request_crypto_secret_base64' => env('XML_SIGNER_REQUEST_CRYPTO_SECRET_BASE64'),
+        'openssl_conf' => env('OPENSSL_CONF', base_path('config/openssl.cnf')),
+        'openssl_modules' => env('OPENSSL_MODULES'),
+        'openssl_legacy_provider' => filter_var(env('XML_SIGNER_OPENSSL_LEGACY_PROVIDER', true), FILTER_VALIDATE_BOOL),
     ],
 
 ];

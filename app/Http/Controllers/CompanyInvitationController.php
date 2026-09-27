@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 
 final class CompanyInvitationController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
         $invitations = CompanyInvitation::query()
             ->with(['role:id,name', 'company:id,name'])
@@ -20,7 +20,7 @@ final class CompanyInvitationController extends Controller
             ->whereNull('revoked_at')
             ->where('expires_at', '>', now())
             ->latest()
-            ->paginate(25);
+            ->paginate(min(100, max(1, $request->integer('per_page', 10))));
 
         $invitations->getCollection()->transform(fn (CompanyInvitation $invitation): array => $this->serialize($invitation));
 

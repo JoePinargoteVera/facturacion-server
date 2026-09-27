@@ -14,6 +14,8 @@ use App\Models\Tax;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\PayableService;
+use App\Services\InventoryCostingService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
@@ -22,6 +24,41 @@ use Illuminate\Support\Str;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
 uses(RefreshDatabase::class);
+
+it('asocia el producto al proveedor al guardar la compra', function (): void {
+    $context = procurementContext();
+    $supplier = procurementSupplier($context['company']->id);
+    $headers = procurementHeaders($context['company']->id);
+
+    $this->withHeaders($headers)->postJson('/api/purchases', purchasePayload($context, $supplier))->assertCreated();
+
+    expect(DB::table('product_partner')->where('company_id', $context['company']->id)
+        ->where('product_id', $context['product']->id)->where('partner_id', $supplier->id)->count())->toBe(1);
+    $this->withHeaders($headers)->getJson('/api/products')->assertOk()
+        ->assertJsonPath('data.0.supplier_ids.0', $supplier->id);
+});
+
+it('descuenta lotes por vencimiento y conserva la trazabilidad del movimiento', function (): void {
+    $context = procurementContext();
+    $product = $context['product'];
+    $product->forceFill(['track_batches' => true, 'track_expiration' => true])->save();
+    $inventory = app(InventoryCostingService::class);
+
+    $inventory->receive($product, '2', '5', $context['warehouse']->id, [
+        'batch' => 'L-A', 'expires_on' => today()->addDays(10)->toDateString(),
+    ]);
+    $inventory->receive($product, '3', '5', $context['warehouse']->id, [
+        'batch' => 'L-B', 'expires_on' => today()->addDays(30)->toDateString(),
+    ]);
+    $issued = $inventory->issue($product, '4', $context['warehouse']->id);
+
+    expect($issued['lots'])->toHaveCount(2)
+        ->and($issued['lots'][0]['batch'])->toBe('L-A')
+        ->and((float) $issued['lots'][0]['quantity'])->toBe(2.0)
+        ->and((float) DB::table('inventory_lots')->where('batch_code', 'L-A')->value('quantity'))->toBe(0.0)
+        ->and((float) DB::table('inventory_lots')->where('batch_code', 'L-B')->value('quantity'))->toBe(1.0)
+        ->and(DB::table('inventory_lot_movements')->where('inventory_movement_id', $issued['movement']->id)->count())->toBe(2);
+});
 
 it('mantiene un partner con roles simultaneos y filtros sin duplicarlo', function (): void {
     $context = procurementContext();
@@ -42,6 +79,26 @@ it('mantiene un partner con roles simultaneos y filtros sin duplicarlo', functio
 
     expect(Partner::query()->where('identification', '1799988877001')->count())->toBe(1)
         ->and(Partner::query()->findOrFail($id)->roles()->count())->toBe(2);
+});
+
+it('crea un proveedor desde compras y normaliza el tipo de identificacion omitido', function (): void {
+    $context = procurementContext();
+    $headers = procurementHeaders($context['company']->id);
+
+    $this->withHeaders($headers)->postJson('/api/partners', [
+        'name' => 'Proveedor rápido',
+        'identification' => '1791321596001',
+        'roles' => ['supplier'],
+    ])->assertCreated()->assertJsonPath('data.identification_type', 'ci');
+
+    $this->withHeaders($headers)->postJson('/api/partners', [
+        'name' => 'Proveedor siguiente',
+        'identification_type' => 'ruc',
+        'identification' => '1791321596002',
+        'roles' => ['supplier'],
+    ])->assertCreated();
+    $this->withHeaders($headers)->getJson('/api/partners?role=supplier&limit=1&page=2')
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Proveedor siguiente');
 });
 
 it('expone el inventario real filtrado y aislado por empresa', function (): void {

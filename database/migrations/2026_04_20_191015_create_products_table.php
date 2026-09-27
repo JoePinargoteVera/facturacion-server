@@ -25,7 +25,7 @@ return new class extends Migration
             // $table->decimal('price', 12, 2)->nullable();
             // $table->decimal('cost', 12, 2)->nullable();
 
-            $table->enum('type', ['product', 'service'])->default('product');
+            $table->string('type')->default('product');
             $table->boolean('active')->default(true);
 
             $table->decimal('default_discount_percent', 5, 2)->nullable();

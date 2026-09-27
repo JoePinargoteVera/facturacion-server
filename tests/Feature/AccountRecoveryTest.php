@@ -20,7 +20,17 @@ it('actualiza el perfil y exige la contraseña actual para cambiar credenciales'
     $this->withHeaders($headers)->putJson('/api/auth/profile', [
         'name' => 'Nombre Actualizado',
         'email' => 'actualizado@example.test',
-    ])->assertOk()->assertJsonPath('data.name', 'Nombre Actualizado');
+        'date_of_birth' => '1994-06-15',
+        'phone' => '0999999999',
+    ])->assertOk()->assertJsonPath('data.name', 'Nombre Actualizado')
+        ->assertJsonPath('data.date_of_birth', '1994-06-15')
+        ->assertJsonPath('data.phone', '0999999999');
+
+    $this->withHeaders($headers)->putJson('/api/auth/profile', [
+        'name' => 'Nombre Actualizado',
+        'email' => 'actualizado@example.test',
+        'date_of_birth' => now()->addDay()->toDateString(),
+    ])->assertUnprocessable();
 
     $this->withHeaders($headers)->putJson('/api/auth/password', [
         'current_password' => 'incorrecta',

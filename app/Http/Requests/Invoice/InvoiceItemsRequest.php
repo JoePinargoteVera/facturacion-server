@@ -52,7 +52,7 @@ abstract class InvoiceItemsRequest extends FormRequest
             'items.*.product_id' => [
                 'required', 'uuid',
                 Rule::exists('products', 'id')->where(
-                    fn ($query) => $query->where('company_id', $companyId)->where('active', true),
+                    fn ($query) => $query->where('company_id', $companyId)->where('active', true)->where('type', '!=', 'raw_material'),
                 ),
             ],
             'items.*.tax_id' => [
@@ -75,7 +75,7 @@ abstract class InvoiceItemsRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'items.*.product_id.exists' => 'El producto debe estar activo y pertenecer a la empresa del usuario.',
+            'items.*.product_id.exists' => 'El producto debe estar activo, pertenecer a la empresa y no ser materia prima.',
             'items.*.product_id.required' => 'Selecciona un producto registrado para cada linea de la factura.',
             'items.*.tax_id.exists' => 'El impuesto debe estar activo y pertenecer a la empresa del usuario.',
             'items.*.quantity.decimal' => 'La cantidad admite hasta 6 decimales.',

@@ -19,7 +19,7 @@ final class InventoryController extends Controller
     {
         $filters = $request->validated();
         $query = Inventory::query()
-            ->with(['product:id,name,sku,barcode,base_unit_id,type,category_id', 'product.baseUnit', 'product.category:id,name', 'warehouse:id,name'])
+            ->with(['product:id,name,sku,barcode,base_unit_id,type,category_id,track_batches,track_expiration', 'product.baseUnit', 'product.category:id,name', 'warehouse:id,name'])
             ->when($filters['search'] ?? null, function (Builder $builder, string $search): void {
                 $term = '%'.mb_strtolower(trim($search)).'%';
                 $builder->whereHas('product', function (Builder $product) use ($term): void {

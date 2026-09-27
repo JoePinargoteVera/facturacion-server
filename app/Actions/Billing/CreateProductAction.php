@@ -3,7 +3,6 @@
 namespace App\Actions\Billing;
 
 use App\Models\Product;
-use App\Models\ProductCost;
 use App\Models\ProductPrice;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -41,15 +40,6 @@ class CreateProductAction
                     'price' => $data['price'],
                     'currency' => $data['currency'] ?? 'USD',
                     'active' => true,
-                ]);
-            }
-
-            if (array_key_exists('cost', $data) && $data['cost'] !== null) {
-                ProductCost::query()->create([
-                    'id' => (string) Str::uuid(),
-                    'product_id' => $product->id,
-                    'cost' => $data['cost'],
-                    'effective_from' => now(),
                 ]);
             }
 

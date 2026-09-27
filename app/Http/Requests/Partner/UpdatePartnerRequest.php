@@ -14,7 +14,7 @@ class UpdatePartnerRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $identificationType = $this->input('identification_type');
+        $identificationType = $this->has('identification_type') ? ($this->input('identification_type') ?: 'ci') : null;
 
         if ($identificationType === 'cedula') {
             $identificationType = 'ci';
@@ -25,9 +25,9 @@ class UpdatePartnerRequest extends FormRequest
         }
 
         $prepared = [
-            'identification_type' => $identificationType,
             'identification' => is_string($this->input('identification')) ? trim($this->input('identification')) : $this->input('identification'),
         ];
+        if ($identificationType !== null) $prepared['identification_type'] = $identificationType;
         if (! $this->has('roles') && $this->filled('type')) {
             $prepared['roles'] = [$this->input('type')];
         }

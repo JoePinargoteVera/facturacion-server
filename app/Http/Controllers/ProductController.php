@@ -15,6 +15,7 @@ use App\support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -24,7 +25,7 @@ class ProductController extends Controller
     public function index()
     {
         $products = Product::active()
-            ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost', 'images'])
+            ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost', 'images', 'suppliers:partners.id,partners.name'])
             ->orderBy('name')->get()
             ->map(fn (Product $product) => SerializedData::serializeProduct($product));
 
@@ -36,13 +37,17 @@ class ProductController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'sellable' => ['nullable', 'boolean'],
             'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
         ]);
         $term = mb_strtolower(trim((string) ($filters['search'] ?? '')));
         $limit = (int) ($filters['limit'] ?? 20);
+        $page = (int) ($filters['page'] ?? 1);
         $warehouseId = $filters['warehouse_id'] ?? null;
 
         $products = Product::active()
+            ->when($filters['sellable'] ?? false, fn ($query) => $query->where('type', '!=', 'raw_material'))
             ->with(['baseUnit', 'tax:id,name,percentage,sri_code', 'latestPrice', 'images'])
             ->withSum($warehouseId
                 ? ['inventories as stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
@@ -50,6 +55,9 @@ class ProductController extends Controller
             ->withSum($warehouseId
                 ? ['inventories as reserved_stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
                 : 'inventories as reserved_stock_total', 'reserved_stock')
+            ->withSum(['lots as saleable_lot_stock' => fn ($query) => $query
+                ->whereDate('expires_on', '>=', now()->toDateString())
+                ->when($warehouseId, fn ($builder) => $builder->where('warehouse_id', $warehouseId))], 'quantity')
             ->when($term !== '', function ($query) use ($term): void {
                 $like = "%{$term}%";
                 $query->where(function ($builder) use ($like): void {
@@ -59,6 +67,8 @@ class ProductController extends Controller
                 });
             })
             ->orderBy('name')
+            ->orderBy('id')
+            ->skip(($page - 1) * $limit)
             ->limit($limit)
             ->get()
             ->map(fn (Product $product): array => SerializedData::serializeProductForSale($product));
@@ -68,10 +78,13 @@ class ProductController extends Controller
 
     public function byBarcode(string $barcode): JsonResponse
     {
-        $warehouseId = request()->validate([
+        $filters = request()->validate([
             'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', request()->user()?->company_id)],
-        ])['warehouse_id'] ?? null;
+            'sellable' => ['nullable', 'boolean'],
+        ]);
+        $warehouseId = $filters['warehouse_id'] ?? null;
         $product = Product::active()
+            ->when($filters['sellable'] ?? false, fn ($query) => $query->where('type', '!=', 'raw_material'))
             ->where('barcode', trim($barcode))
             ->with(['baseUnit', 'tax:id,name,percentage,sri_code', 'latestPrice', 'images'])
             ->withSum($warehouseId
@@ -80,6 +93,9 @@ class ProductController extends Controller
             ->withSum($warehouseId
                 ? ['inventories as reserved_stock_total' => fn ($query) => $query->where('warehouse_id', $warehouseId)]
                 : 'inventories as reserved_stock_total', 'reserved_stock')
+            ->withSum(['lots as saleable_lot_stock' => fn ($query) => $query
+                ->whereDate('expires_on', '>=', now()->toDateString())
+                ->when($warehouseId, fn ($builder) => $builder->where('warehouse_id', $warehouseId))], 'quantity')
             ->firstOrFail();
 
         return ApiResponse::success('Producto encontrado', SerializedData::serializeProductForSale($product));
@@ -88,7 +104,28 @@ class ProductController extends Controller
     public function create(StoreProductRequest $request, CreateProductAction $action)
     {
         $data = $request->validated();
-        $product = $action->execute($data);
+        unset($data['image']);
+        $path = null;
+        try {
+            $product = DB::transaction(function () use ($request, $action, $data, &$path): Product {
+                $product = $action->execute($data);
+                if ($request->hasFile('image')) {
+                    $path = $request->file('image')->store("products/{$product->id}", 'public');
+                    $product->images()->create([
+                        'company_id' => $product->company_id,
+                        'path' => $path,
+                        'alt_text' => $product->name,
+                        'is_primary' => true,
+                        'sort_order' => 1,
+                    ]);
+                    $product->load('images');
+                }
+                return $product;
+            });
+        } catch (\Throwable $exception) {
+            if ($path) Storage::disk('public')->delete($path);
+            throw $exception;
+        }
 
         return ApiResponse::success('Producto creado con exito', SerializedData::serializeProduct($product), 201);
     }
@@ -97,7 +134,7 @@ class ProductController extends Controller
     {
         $product = Product::active()
             ->where('id', $id)
-            ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost', 'images'])
+            ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost', 'images', 'suppliers:partners.id,partners.name'])
             ->firstOrFail();
 
         return ApiResponse::success('Producto obtenido con exito', SerializedData::serializeProduct($product));
@@ -108,6 +145,47 @@ class ProductController extends Controller
         $product = Product::active()->where('id', $id)->firstOrFail();
 
         return ApiResponse::success('Inventario obtenido con exito', SerializedData::serializeInventoryData($product));
+    }
+
+    public function lotTrace(mixed $id, string $lotId, Request $request): JsonResponse
+    {
+        $product = Product::active()->whereKey($id)->firstOrFail();
+        $lot = $product->lots()->whereKey($lotId)->firstOrFail();
+        $filters = $request->validate(['page' => ['nullable', 'integer', 'min:1']]);
+        $page = (int) ($filters['page'] ?? 1);
+        $movements = DB::table('inventory_lot_movements as allocations')
+            ->join('inventory_movements as movements', 'movements.id', '=', 'allocations.inventory_movement_id')
+            ->leftJoin('purchase_items', 'purchase_items.id', '=', 'movements.reference_id')
+            ->leftJoin('purchases', 'purchases.id', '=', 'purchase_items.purchase_id')
+            ->leftJoin('documents', 'documents.id', '=', 'movements.reference_id')
+            ->leftJoin('document_items', 'document_items.id', '=', 'movements.reference_id')
+            ->leftJoin('documents as return_documents', 'return_documents.id', '=', 'document_items.document_id')
+            ->where('allocations.inventory_lot_id', $lot->id)
+            ->select('allocations.id', 'allocations.direction', 'allocations.quantity',
+                'movements.movement_date', 'movements.reason', 'movements.reference_id',
+                'purchases.number as purchase_number', 'documents.number as document_number',
+                'return_documents.number as return_document_number')
+            ->orderByDesc('movements.movement_date')->orderByDesc('allocations.id')
+            ->paginate(50, ['*'], 'page', $page);
+
+        return ApiResponse::success('Trazabilidad del lote obtenida', [
+            'lot' => ['id' => $lot->id, 'batch_code' => $lot->batch_code,
+                'expires_on' => $lot->expires_on?->toDateString(), 'quantity' => (string) $lot->quantity],
+            'rows' => $movements->getCollection()->map(fn ($movement): array => [
+                'id' => $movement->id,
+                'direction' => $movement->direction,
+                'quantity' => (string) $movement->quantity,
+                'movement_date' => $movement->movement_date,
+                'source' => $movement->purchase_number ? 'Compra '.$movement->purchase_number
+                    : ($movement->document_number ? 'Venta '.$movement->document_number
+                        : ($movement->return_document_number ? 'Devolución '.$movement->return_document_number
+                            : ($movement->reason ?: 'Movimiento de inventario'))),
+                'reference_id' => $movement->reference_id,
+            ])->values(),
+            'current_page' => $movements->currentPage(),
+            'last_page' => $movements->lastPage(),
+            'total' => $movements->total(),
+        ]);
     }
 
     public function storeInventoryMovement(mixed $id, Request $request, InventoryCostingService $costingService)
@@ -122,6 +200,7 @@ class ProductController extends Controller
             'source_warehouse_id' => ['nullable', 'uuid', 'required_if:type,transfer', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
             'destination_warehouse_id' => ['nullable', 'uuid', 'required_if:type,transfer', 'different:source_warehouse_id', Rule::exists('warehouses', 'id')->where('company_id', $request->user()?->company_id)],
             'batch' => ['nullable', 'string', 'max:100'],
+            'expires_on' => ['nullable', 'date_format:Y-m-d'],
             'reason' => ['nullable', 'required_if:type,shrinkage', 'string', 'max:255'],
             'movement_date' => ['nullable', 'date'],
             'min_stock' => ['nullable', 'numeric', 'decimal:0,6', 'min:0'],
@@ -137,6 +216,7 @@ class ProductController extends Controller
         $warehouseId = $data['warehouse_id'] ?? null;
         $context = [
             'batch' => $data['batch'] ?? null,
+            'expires_on' => $data['expires_on'] ?? null,
             'production_order_id' => $data['production_order_id'] ?? null,
             'reason' => $data['reason'] ?? null,
             'movement_date' => $data['movement_date'] ?? now(),
@@ -287,6 +367,8 @@ class ProductController extends Controller
             'outputs' => ['required', 'array', 'min:1'],
             'outputs.*.product_id' => ['required', 'uuid', Rule::exists('products', 'id')->where('company_id', $request->user()?->company_id)],
             'outputs.*.quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0'],
+            'outputs.*.batch_code' => ['nullable', 'string', 'max:100'],
+            'outputs.*.expires_on' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
         try {

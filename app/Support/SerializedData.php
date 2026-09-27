@@ -15,6 +15,7 @@ use App\Models\Sequence;
 use App\Models\Tax;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Support\Facades\DB;
 
 class SerializedData
 {
@@ -93,10 +94,13 @@ class SerializedData
                 'decimal_precision' => (int) $product->baseUnit->decimal_precision,
             ] : null,
             'track_inventory' => (bool) $product->track_inventory,
+            'minimum_stock' => (string) ($product->minimum_stock ?? '0.000000'),
             'allow_fractional_quantity' => (bool) $product->allow_fractional_quantity,
             'track_batches' => (bool) $product->track_batches,
             'track_expiration' => (bool) $product->track_expiration,
             'track_serial_numbers' => (bool) $product->track_serial_numbers,
+            'supplier_ids' => $product->relationLoaded('suppliers')
+                ? $product->suppliers->pluck('id')->values()->all() : [],
             'active' => (bool) $product->active,
             'default_discount_percent' => $product->default_discount_percent !== null
                 ? (float) $product->default_discount_percent
@@ -120,7 +124,9 @@ class SerializedData
 
     public static function serializeProductForSale(Product $product): array
     {
-        $stock = BigDecimal::of((string) ($product->stock_total ?? 0))->toScale(6, RoundingMode::HalfUp);
+        $stock = BigDecimal::of((string) ($product->track_expiration
+            ? ($product->saleable_lot_stock ?? 0)
+            : ($product->stock_total ?? 0)))->toScale(6, RoundingMode::HalfUp);
         $reserved = BigDecimal::of((string) ($product->reserved_stock_total ?? 0))->toScale(6, RoundingMode::HalfUp);
         $available = $stock->minus($reserved);
         if ($available->isNegative()) {
@@ -190,6 +196,11 @@ class SerializedData
             'company_id' => $certificate->company_id,
             'alias' => $certificate->alias,
             'keystore_type' => $certificate->keystore_type,
+            'fingerprint' => $certificate->fingerprint,
+            'serial_number' => $certificate->serial_number,
+            'subject' => $certificate->subject,
+            'issuer' => $certificate->issuer,
+            'issued_at' => optional($certificate->issued_at)->toDateTimeString(),
             'full_chain' => (bool) $certificate->full_chain,
             'is_active' => (bool) $certificate->is_active,
             'expires_at' => optional($certificate->expires_at)->toDateString(),
@@ -385,6 +396,21 @@ class SerializedData
             ->limit(10)
             ->get();
 
+        $lots = DB::table('inventory_lots')
+            ->join('warehouses', 'warehouses.id', '=', 'inventory_lots.warehouse_id')
+            ->where('inventory_lots.company_id', $product->company_id)
+            ->where('inventory_lots.product_id', $product->id)
+            ->orderByRaw('inventory_lots.expires_on ASC NULLS LAST')
+            ->orderBy('inventory_lots.batch_code')
+            ->get(['inventory_lots.id', 'inventory_lots.warehouse_id', 'warehouses.name as warehouse_name',
+                'inventory_lots.batch_code', 'inventory_lots.expires_on', 'inventory_lots.quantity']);
+        $lotAllocations = DB::table('inventory_lot_movements')
+            ->join('inventory_lots', 'inventory_lots.id', '=', 'inventory_lot_movements.inventory_lot_id')
+            ->whereIn('inventory_lot_movements.inventory_movement_id', $movements->pluck('id'))
+            ->get(['inventory_lot_movements.inventory_movement_id', 'inventory_lot_movements.quantity',
+                'inventory_lots.batch_code', 'inventory_lots.expires_on'])
+            ->groupBy('inventory_movement_id');
+
         $stock = $inventoryRows->reduce(
             fn (BigDecimal $total, Inventory $row): BigDecimal => $total->plus((string) $row->stock),
             BigDecimal::zero()->toScale(6),
@@ -405,7 +431,7 @@ class SerializedData
                 'stock' => (string) $stock,
                 'reserved_stock' => (string) $reservedStock,
                 'available_stock' => (string) $available,
-                'min_stock' => $minStock !== null ? (string) BigDecimal::of((string) $minStock)->toScale(6) : null,
+                'min_stock' => (string) BigDecimal::of((string) ($minStock ?? $product->minimum_stock ?? 0))->toScale(6),
                 'average_unit_cost' => $stock->isPositive()
                     ? (string) $inventoryValue->dividedBy($stock, 6, RoundingMode::HalfUp)
                     : '0.000000',
@@ -416,8 +442,23 @@ class SerializedData
                     ->values(),
             ],
             'movements' => $movements
-                ->map(fn (InventoryMovement $movement) => self::serializeInventoryMovement($movement))
+                ->map(fn (InventoryMovement $movement) => self::serializeInventoryMovement(
+                    $movement,
+                    $lotAllocations->get($movement->id, collect())->map(fn ($allocation): array => [
+                        'batch_code' => $allocation->batch_code,
+                        'expires_on' => $allocation->expires_on,
+                        'quantity' => (string) $allocation->quantity,
+                    ])->all(),
+                ))
                 ->values(),
+            'lots' => $lots->map(fn ($lot): array => [
+                'id' => $lot->id,
+                'warehouse_id' => $lot->warehouse_id,
+                'warehouse_name' => $lot->warehouse_name,
+                'batch_code' => $lot->batch_code,
+                'expires_on' => $lot->expires_on,
+                'quantity' => (string) $lot->quantity,
+            ])->values(),
         ];
     }
 
@@ -446,7 +487,7 @@ class SerializedData
         ];
     }
 
-    public static function serializeInventoryMovement(InventoryMovement $movement): array
+    public static function serializeInventoryMovement(InventoryMovement $movement, array $lotAllocations = []): array
     {
         return [
             'id' => $movement->id,
@@ -462,6 +503,7 @@ class SerializedData
             'cost_source' => $movement->cost_source,
             'cost_is_estimated' => (bool) $movement->cost_is_estimated,
             'batch' => $movement->batch,
+            'lot_allocations' => $lotAllocations,
             'reason' => $movement->reason,
             'reference_id' => $movement->reference_id,
             'reference_type' => $movement->reference_type,

@@ -76,7 +76,7 @@ final readonly class CustomerPortalService
 
     public function productsQuery(Partner $partner): Builder
     {
-        return Product::withoutGlobalScopes()->where('company_id', $partner->company_id)->where('active', true)
+        return Product::withoutGlobalScopes()->where('company_id', $partner->company_id)->where('active', true)->where('type', '!=', 'raw_material')
             ->whereHas('prices', fn (Builder $q) => $q->withoutGlobalScopes()->where('active', true)->where('type', 'sale')->where(fn (Builder $d) => $d->whereNull('starts_at')->orWhere('starts_at', '<=', now()))->where(fn (Builder $d) => $d->whereNull('ends_at')->orWhere('ends_at', '>=', now())))
             ->with(['category:id,name', 'tax:id,name,percentage', 'baseUnit:id,name,symbol', 'images'])
             ->withSum('inventories as stock_total', 'stock')->withSum('inventories as reserved_stock_total', 'reserved_stock')->withSum('inventories as min_stock_total', 'min_stock');
@@ -105,8 +105,8 @@ final readonly class CustomerPortalService
         foreach ($requested as $line) {
             $product = $products->get((string) $line['product_id']);
             $price = $product ? $this->currentPrice($product) : null;
-            if (! $product || ! $product->active || ! $price) {
-                $unavailable[] = ['product_id' => (string) $line['product_id'], 'name' => $product?->name, 'reason' => ! $product ? 'not_found' : (! $product->active ? 'inactive' : 'price_unavailable')];
+            if (! $product || ! $product->active || $product->type === 'raw_material' || ! $price) {
+                $unavailable[] = ['product_id' => (string) $line['product_id'], 'name' => $product?->name, 'reason' => ! $product ? 'not_found' : (! $product->active ? 'inactive' : ($product->type === 'raw_material' ? 'not_sellable' : 'price_unavailable'))];
 
                 continue;
             }

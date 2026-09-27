@@ -43,6 +43,8 @@ final class StorePurchaseRequest extends FormRequest
             'items.*.quantity' => ['required', 'numeric', 'decimal:0,6', 'gt:0', 'max:999999999999.999999'],
             'items.*.unit_cost' => ['required', 'numeric', 'decimal:0,6', 'gte:0', 'max:999999999999.999999'],
             'items.*.discount' => ['sometimes', 'numeric', 'decimal:0,2', 'gte:0', 'max:999999999999.99'],
+            'items.*.batch_code' => ['nullable', 'string', 'max:100'],
+            'items.*.expires_on' => ['nullable', 'date_format:Y-m-d'],
         ];
     }
 

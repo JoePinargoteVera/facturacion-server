@@ -19,7 +19,7 @@ class StoreDigitalCertificateRequest extends FormRequest
             'password' => ['required', 'string', 'min:1'],
             'key_password' => ['nullable', 'string'],
             'alias' => ['nullable', 'string', 'max:255'],
-            'keystore_type' => ['nullable', 'string', 'max:50'],
+            'keystore_type' => ['nullable', 'in:pkcs12'],
             'full_chain' => ['nullable', 'boolean'],
             'is_active' => ['nullable', 'boolean'],
             'expires_at' => ['nullable', 'date'],

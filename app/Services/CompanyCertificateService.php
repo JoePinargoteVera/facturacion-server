@@ -2,31 +2,18 @@
 
 namespace App\Services;
 
-use App\Models\DigitalCertificate;
 use App\Services\Signer\SignerMaterialPayload;
 use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 use Throwable;
 
 class CompanyCertificateService
 {
+    public function __construct(private readonly DigitalCertificateService $certificates) {}
+
     public function resolveSignerMaterialForCompany(string $companyId): SignerMaterialPayload
     {
-        $query = DigitalCertificate::query()
-            ->where('company_id', $companyId);
-
-        if (Schema::hasColumn('digital_certificates', 'is_active')) {
-            $query->where('is_active', true);
-        } elseif (Schema::hasColumn('digital_certificates', 'active')) {
-            $query->where('active', true);
-        }
-
-        $certificate = $query
-            ->orderByDesc('updated_at')
-            ->orderByDesc('created_at')
-            ->first();
-
+        $certificate = $this->certificates->findActiveForCompany($companyId);
         if (! $certificate) {
             $configuredMaterial = $this->resolveConfiguredSignerMaterial();
             if ($configuredMaterial !== null) {
@@ -45,7 +32,7 @@ class CompanyCertificateService
             ? $this->decrypt($certificate->key_password_encrypted, 'clave de llave privada')
             : null;
 
-        $binaryFile = $this->resolveBinaryFile($certificate->file);
+        $binaryFile = $this->certificates->contents($certificate);
 
         return new SignerMaterialPayload(
             keystoreBase64: base64_encode($binaryFile),
@@ -135,19 +122,4 @@ class CompanyCertificateService
         }
     }
 
-    private function resolveBinaryFile(mixed $value): string
-    {
-        if (is_string($value) && $value !== '') {
-            return $value;
-        }
-
-        if (is_resource($value)) {
-            $contents = stream_get_contents($value);
-            if (is_string($contents) && $contents !== '') {
-                return $contents;
-            }
-        }
-
-        throw new RuntimeException('El certificado digital activo no contiene archivo binario.');
-    }
 }

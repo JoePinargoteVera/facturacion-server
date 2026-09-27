@@ -77,7 +77,8 @@ final class CashSessionService
             ->where('company_id', $user->company_id)
             ->whereIn('status', [CashSessionStatus::Open->value, CashSessionStatus::Closing->value])
             ->when($registerId, fn ($query) => $query->where('cash_register_id', $registerId))
-            ->when(! $user->hasPermission('cash.sessions.read'), fn ($query) => $query->where('user_id', $user->id))
+            ->where('user_id', $user->id)
+            ->orderByDesc('opened_at')
             ->with(['register.warehouse', 'cashier:id,name,email'])
             ->first();
     }
@@ -203,6 +204,7 @@ final class CashSessionService
             $locked->forceFill([
                 'status' => CashSessionStatus::Closing,
                 'closing_started_at' => now(),
+                'closing_requested_by' => $actor->id,
             ])->save();
 
             $expected = $this->expectedCash($locked);
@@ -344,7 +346,7 @@ final class CashSessionService
     public function dashboard(User $user, array $filters): array
     {
         $sessions = CashSession::query()
-            ->with(['register.warehouse', 'cashier:id,name', 'approver:id,name'])
+            ->with(['register.warehouse', 'cashier:id,name', 'opener:id,name', 'closingRequester:id,name', 'closer:id,name', 'approver:id,name'])
             ->when($filters['cash_register_id'] ?? null, fn ($query, $value) => $query->where('cash_register_id', $value))
             ->when($filters['user_id'] ?? null, fn ($query, $value) => $query->where('user_id', $value))
             ->when($filters['status'] ?? null, fn ($query, $value) => $query->where('status', $value))
@@ -447,6 +449,7 @@ final class CashSessionService
             'register.warehouse',
             'cashier:id,name,email',
             'opener:id,name',
+            'closingRequester:id,name',
             'closer:id,name',
             'approver:id,name',
             'movements.creator:id,name',

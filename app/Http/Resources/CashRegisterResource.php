@@ -23,6 +23,7 @@ final class CashRegisterResource extends JsonResource
             'establishment' => $this->establishment,
             'emission_point' => $this->emission_point,
             'active' => (bool) $this->active,
+            'occupied' => (bool) ($this->occupied ?? false),
             'settings' => $this->settings ?? [],
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),

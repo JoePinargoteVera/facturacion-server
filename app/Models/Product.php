@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -31,6 +32,7 @@ class Product extends Model
         'type',
         'base_unit_id',
         'track_inventory',
+        'minimum_stock',
         'allow_fractional_quantity',
         'track_batches',
         'track_expiration',
@@ -45,6 +47,7 @@ class Product extends Model
     protected $casts = [
         'active' => 'boolean',
         'track_inventory' => 'boolean',
+        'minimum_stock' => 'decimal:6',
         'allow_fractional_quantity' => 'boolean',
         'track_batches' => 'boolean',
         'track_expiration' => 'boolean',
@@ -74,6 +77,11 @@ class Product extends Model
         return $this->hasMany(Inventory::class);
     }
 
+    public function lots(): HasMany
+    {
+        return $this->hasMany(InventoryLot::class);
+    }
+
     public function tracksInventory(): bool
     {
         return $this->type !== 'service' && (bool) ($this->track_inventory ?? true);
@@ -101,7 +109,11 @@ class Product extends Model
 
     public function latestPrice(): HasOne
     {
-        return $this->hasOne(ProductPrice::class)->latest('created_at');
+        return $this->hasOne(ProductPrice::class)
+            ->where('type', 'sale')->where('active', true)
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+            ->where(fn ($query) => $query->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
+            ->latest('created_at');
     }
 
     public function costs(): HasMany
@@ -114,8 +126,11 @@ class Product extends Model
         return $this->hasOne(ProductCost::class)->latest('created_at');
     }
 
-    function suppliers() {
-        return $this->belongsToMany(Partner::class, 'product_partner')
-        ->where('partner.type','supplier')->whitTimestamp();
+    public function suppliers(): BelongsToMany
+    {
+        return $this->belongsToMany(Partner::class, 'product_partner', 'product_id', 'partner_id')
+            ->where('partners.active', true)
+            ->whereHas('roles', fn ($query) => $query->where('role', 'supplier')->where('active', true))
+            ->withPivot('company_id')->withTimestamps();
     }
 }

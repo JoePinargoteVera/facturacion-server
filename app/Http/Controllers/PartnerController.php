@@ -19,6 +19,7 @@ class PartnerController extends Controller
             'role' => ['nullable', 'string', 'in:customer,supplier'],
             'search' => ['nullable', 'string', 'max:100'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:250'],
+            'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $term = mb_strtolower(trim((string) ($filters['search'] ?? '')));
         $partners = Partner::active()->with('roles')
@@ -33,7 +34,9 @@ class PartnerController extends Controller
                         ->orWhereRaw('LOWER(COALESCE(identification, ?)) LIKE ?', ['', $like]);
                 });
             })
-            ->orderBy('name')->limit((int) ($filters['limit'] ?? 250))->get()
+            ->orderBy('name')->orderBy('id')
+            ->when(isset($filters['page']), fn ($query) => $query->skip(((int) $filters['page'] - 1) * (int) ($filters['limit'] ?? 250)))
+            ->limit((int) ($filters['limit'] ?? 250))->get()
             ->map(fn (Partner $partner) => SerializedData::serializePartner($partner));
 
         return ApiResponse::success('Partners obtenidos con exito', $partners);

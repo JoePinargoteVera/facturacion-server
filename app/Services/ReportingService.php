@@ -30,7 +30,7 @@ use Illuminate\Support\Collection;
 final readonly class ReportingService
 {
     /** @return array<string, mixed> */
-    public function report(string $companyId, ReportingPeriod $period, array $filters): array
+    public function report(string $companyId, ReportingPeriod $period, array $filters, bool $includeFilterOptions = true): array
     {
         $current = $this->snapshot($companyId, $period->from, $period->to, $period, $filters);
         $previous = $this->snapshot($companyId, $period->previousFrom, $period->previousTo, $period, $filters);
@@ -97,7 +97,7 @@ final readonly class ReportingService
                 'overdue_payables' => $position['overdue_payables'],
                 'pending_documents' => $this->pendingDocuments($companyId, $period, $filters),
             ],
-            'filter_options' => $this->filterOptions($companyId),
+            'filter_options' => $includeFilterOptions ? $this->filterOptions($companyId) : [],
             'data_quality' => [
                 'estimated_cogs_lines' => $current['estimated_cogs_lines'],
                 'profitability_is_estimate' => true,
@@ -110,7 +110,14 @@ final readonly class ReportingService
     /** @return array<string, mixed> */
     public function dashboard(string $companyId, ReportingPeriod $period, array $filters): array
     {
-        $report = $this->report($companyId, $period, $filters);
+        $report = $this->report($companyId, $period, $filters, false);
+        $chartFilters = array_merge($filters, [
+            'from' => $period->to->subDays(6)->toDateString(),
+            'to' => $period->to->toDateString(),
+            'comparison' => 'previous',
+        ]);
+        $chartPeriod = ReportingPeriod::fromFilters($chartFilters);
+        $chartSnapshot = $this->snapshot($companyId, $chartPeriod->from, $chartPeriod->to, $chartPeriod, $chartFilters);
         $operation = $this->posOperation($companyId, $period->from, $period->to, $period);
         $previous = $this->posOperation($companyId, $period->previousFrom, $period->previousTo, $period);
 
@@ -125,6 +132,11 @@ final readonly class ReportingService
             'summary' => $report['summary'],
             'details' => $report['details'],
             'series' => $report['series'],
+            'chart_data' => [
+                'period' => $chartPeriod->current(),
+                'series' => array_values($chartSnapshot['series']),
+                'sales_by_category' => $chartSnapshot['sales_categories'],
+            ],
             'highlights' => [
                 'products' => array_slice($report['rankings']['products'], 0, 5),
                 'customers' => array_slice($report['rankings']['customers'], 0, 5),
@@ -212,8 +224,8 @@ final readonly class ReportingService
             ->where('company_id', $companyId)
             ->where('status', 'authorized')
             ->whereIn('type', ['invoice', 'credit_note', 'debit_note'])
-            ->whereDate('issue_date', '>=', $from->toDateString())
-            ->whereDate('issue_date', '<=', $to->toDateString())
+            ->where('issue_date', '>=', $from->toDateString())
+            ->where('issue_date', '<=', $to->toDateString())
             ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->when($filters['user_id'] ?? null, fn (Builder $query, string $id) => $query->where('issued_by', $id))
             ->when($filters['warehouse_id'] ?? null, fn (Builder $query, string $id) => $query->where('warehouse_id', $id))
@@ -336,8 +348,8 @@ final readonly class ReportingService
 
         $expenses = Expense::query()->where('company_id', $companyId)
             ->where('status', '!=', 'cancelled')
-            ->whereDate('expense_date', '>=', $from->toDateString())
-            ->whereDate('expense_date', '<=', $to->toDateString())
+            ->where('expense_date', '>=', $from->toDateString())
+            ->where('expense_date', '<=', $to->toDateString())
             ->when($filters['expense_category_id'] ?? null, fn (Builder $query, string $id) => $query->where('expense_category_id', $id))
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->when(
@@ -476,8 +488,8 @@ final readonly class ReportingService
         };
         $purchases = Purchase::query()->where('company_id', $companyId)
             ->whereIn('status', ['received', 'partially_returned', 'returned'])
-            ->whereDate('issue_date', '>=', $from->toDateString())
-            ->whereDate('issue_date', '<=', $to->toDateString())
+            ->where('issue_date', '>=', $from->toDateString())
+            ->where('issue_date', '<=', $to->toDateString())
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->where('supplier_id', $id))
             ->when(($filters['product_id'] ?? null) || ($filters['product_category_id'] ?? null) || ($filters['warehouse_id'] ?? null), fn (Builder $query) => $query->whereHas('items', $itemFilter))
             ->with(['items' => $itemFilter, 'supplier:id,name'])
@@ -507,8 +519,8 @@ final readonly class ReportingService
                 ->when($filters['warehouse_id'] ?? null, fn ($builder, string $id) => $builder->where('warehouse_id', $id));
         };
         $returns = PurchaseReturn::query()->where('company_id', $companyId)
-            ->whereDate('return_date', '>=', $from->toDateString())
-            ->whereDate('return_date', '<=', $to->toDateString())
+            ->where('return_date', '>=', $from->toDateString())
+            ->where('return_date', '<=', $to->toDateString())
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->whereHas('purchase', fn (Builder $purchase) => $purchase->where('supplier_id', $id)))
             ->when(($filters['product_id'] ?? null) || ($filters['product_category_id'] ?? null) || ($filters['warehouse_id'] ?? null), fn (Builder $query) => $query->whereHas('items', $returnItemFilter))
             ->with(['items' => $returnItemFilter, 'purchase.supplier:id,name'])
@@ -568,7 +580,7 @@ final readonly class ReportingService
         $receivables = Receivable::query()->where('company_id', $companyId)
             ->whereHas('document', fn (Builder $query) => $query
                 ->where('status', 'authorized')
-                ->whereDate('issue_date', '<=', $asOf->toDateString()))
+                ->where('issue_date', '<=', $asOf->toDateString()))
             ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->with(['partner:id,name', 'document:id,company_id,number,issue_date,currency', 'allocations.payment'])
             ->get();
@@ -603,8 +615,8 @@ final readonly class ReportingService
 
         $payables = Payable::query()->where('company_id', $companyId)
             ->where(function (Builder $query) use ($asOf): void {
-                $query->whereHas('purchase', fn (Builder $purchase) => $purchase->whereDate('issue_date', '<=', $asOf->toDateString()))
-                    ->orWhereHas('expense', fn (Builder $expense) => $expense->whereDate('expense_date', '<=', $asOf->toDateString()));
+                $query->whereHas('purchase', fn (Builder $purchase) => $purchase->where('issue_date', '<=', $asOf->toDateString()))
+                    ->orWhereHas('expense', fn (Builder $expense) => $expense->where('expense_date', '<=', $asOf->toDateString()));
             })
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->with(['partner:id,name', 'purchase:id,company_id,number,issue_date', 'expense:id,company_id,reference_number,description,expense_date', 'allocations.payment'])
@@ -678,7 +690,7 @@ final readonly class ReportingService
             ->where('documents.company_id', $companyId)
             ->where('documents.status', 'authorized')
             ->whereIn('documents.type', ['invoice', 'debit_note'])
-            ->whereDate('documents.issue_date', '<=', $asOf->toDateString())
+            ->where('documents.issue_date', '<=', $asOf->toDateString())
             ->whereNotNull('document_items.product_id')
             ->groupBy('document_items.product_id')
             ->selectRaw('document_items.product_id, MAX(documents.issue_date) as last_sale_date')
@@ -769,7 +781,7 @@ final readonly class ReportingService
             ->orderBy('name')->get(['id', 'name']);
         $history = Document::query()->where('company_id', $companyId)
             ->where('status', 'authorized')->whereIn('type', ['invoice', 'debit_note'])
-            ->whereDate('issue_date', '<=', $period->to->toDateString())
+            ->where('issue_date', '<=', $period->to->toDateString())
             ->whereNotNull('partner_id')
             ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
             ->orderBy('issue_date')->get(['partner_id', 'issue_date', 'total']);
@@ -846,8 +858,8 @@ final readonly class ReportingService
     {
         $query = Document::query()->where('company_id', $companyId)
             ->whereIn('status', ['issued', 'rejected'])
-            ->whereDate('issue_date', '>=', $period->from->toDateString())
-            ->whereDate('issue_date', '<=', $period->to->toDateString())
+            ->where('issue_date', '>=', $period->from->toDateString())
+            ->where('issue_date', '<=', $period->to->toDateString())
             ->when($filters['customer_id'] ?? null, fn (Builder $builder, string $id) => $builder->where('partner_id', $id))
             ->when($filters['user_id'] ?? null, fn (Builder $builder, string $id) => $builder->where('issued_by', $id));
 
