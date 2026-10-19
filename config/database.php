@@ -97,7 +97,7 @@ return [
             'prefix_indexes' => true,
             'search_path' => env('DB_SCHEMA', 'public'),
             'sslmode' => env('DB_SSLMODE', env('APP_ENV') === 'production' ? 'verify-full' : 'prefer'),
-            'sslrootcert' => env('DB_SSLROOTCERT'),
+            'sslrootcert' => base_path('certs/postgres-root.crt'),
         ],
 
         'sqlsrv' => [
