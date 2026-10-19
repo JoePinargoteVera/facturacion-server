@@ -4,86 +4,42 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Actions\Catalog\SaveCompanyCatalog;
+use App\Contracts\CompanyCatalogStore;
+use App\Domain\Catalog\CatalogDefinition;
+use App\Http\Requests\Catalog\SavePaymentTermRequest;
+use App\Http\Resources\PaymentTermResource;
 use App\Models\PaymentTerm;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 final class PaymentTermController extends Controller
 {
+    public function __construct(private readonly CompanyCatalogStore $catalogs) {}
+
     public function index(Request $request): JsonResponse
     {
-        $items = PaymentTerm::query()
-            ->where('company_id', $request->user()->company_id)
-            ->orderByDesc('active')
-            ->orderBy('days')
-            ->orderBy('name')
-            ->get()
-            ->map(fn (PaymentTerm $term): array => $this->serialize($term));
+        $items = $this->catalogs->all($this->definition(), (string) $request->user()->company_id);
 
-        return response()->json(['data' => $items]);
+        return response()->json(['data' => PaymentTermResource::collection($items)->resolve($request)]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(SavePaymentTermRequest $request, SaveCompanyCatalog $save): JsonResponse
     {
-        $companyId = (string) $request->user()->company_id;
-        $data = $request->validate([
-            'name' => [
-                'required', 'string', 'min:2', 'max:100',
-                Rule::unique('payment_terms')->where('company_id', $companyId),
-            ],
-            'days' => [
-                'required', 'integer', 'min:1', 'max:3650',
-                Rule::unique('payment_terms')->where('company_id', $companyId),
-            ],
-            'active' => ['required', 'boolean'],
-        ]);
+        $record = $save->execute($this->definition(), $request->companyId(), $request->validated());
 
-        $term = PaymentTerm::query()->create([...$data, 'company_id' => $companyId]);
-
-        return response()->json([
-            'message' => 'Plazo de pago creado.',
-            'data' => $this->serialize($term),
-        ], 201);
+        return response()->json(['message' => 'Plazo de pago creado.', 'data' => (new PaymentTermResource($record))->resolve($request)], 201);
     }
 
-    public function update(Request $request, PaymentTerm $paymentTerm): JsonResponse
+    public function update(SavePaymentTermRequest $request, PaymentTerm $paymentTerm, SaveCompanyCatalog $save): JsonResponse
     {
-        abort_unless((string) $paymentTerm->company_id === (string) $request->user()->company_id, 404);
+        $record = $save->execute($this->definition(), $request->companyId(), $request->validated(), $paymentTerm);
 
-        $data = $request->validate([
-            'name' => [
-                'sometimes', 'string', 'min:2', 'max:100',
-                Rule::unique('payment_terms')
-                    ->where('company_id', $paymentTerm->company_id)
-                    ->ignore($paymentTerm->id),
-            ],
-            'days' => [
-                'sometimes', 'integer', 'min:1', 'max:3650',
-                Rule::unique('payment_terms')
-                    ->where('company_id', $paymentTerm->company_id)
-                    ->ignore($paymentTerm->id),
-            ],
-            'active' => ['sometimes', 'boolean'],
-        ]);
-
-        $paymentTerm->fill($data)->save();
-
-        return response()->json([
-            'message' => 'Plazo de pago actualizado.',
-            'data' => $this->serialize($paymentTerm),
-        ]);
+        return response()->json(['message' => 'Plazo de pago actualizado.', 'data' => (new PaymentTermResource($record))->resolve($request)]);
     }
 
-    /** @return array{id: string, company_id: string, name: string, days: int, active: bool} */
-    private function serialize(PaymentTerm $term): array
+    private function definition(): CatalogDefinition
     {
-        return [
-            'id' => (string) $term->id,
-            'company_id' => (string) $term->company_id,
-            'name' => (string) $term->name,
-            'days' => (int) $term->days,
-            'active' => (bool) $term->active,
-        ];
+        return new CatalogDefinition(PaymentTerm::class, ['active' => 'desc', 'days' => 'asc', 'name' => 'asc'], []);
     }
 }

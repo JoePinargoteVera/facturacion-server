@@ -7,21 +7,31 @@ namespace App\Http\Controllers;
 use App\Domain\Reporting\ReportingPeriod;
 use App\Http\Requests\Report\AnalyticsReportRequest;
 use App\Http\Resources\AnalyticsReportResource;
-use App\Services\ReportingService;
+use App\Services\Reporting\ReportCache;
 use App\Services\ReportingExportService;
-use Illuminate\Http\Response;
+use App\Services\ReportingService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
 
 final class ReportingController extends Controller
 {
+    public function __construct(private readonly ReportCache $cache) {}
+
     public function analytics(AnalyticsReportRequest $request, ReportingService $service): AnalyticsReportResource
     {
         $filters = $request->validated();
 
-        return new AnalyticsReportResource($service->report(
-            (string) $request->user()?->company_id,
-            ReportingPeriod::fromFilters($filters),
+        $companyId = (string) $request->user()?->company_id;
+
+        return new AnalyticsReportResource($this->cache->remember(
+            'analytics',
+            $companyId,
             $filters,
+            fn (): array => $service->report(
+                $companyId,
+                ReportingPeriod::fromFilters($filters),
+                $filters,
+            ),
         ));
     }
 
@@ -29,10 +39,17 @@ final class ReportingController extends Controller
     {
         $filters = $request->validated();
 
-        return response()->json(['data' => $service->dashboard(
-            (string) $request->user()?->company_id,
-            ReportingPeriod::fromFilters($filters),
+        $companyId = (string) $request->user()?->company_id;
+
+        return response()->json(['data' => $this->cache->remember(
+            'dashboard',
+            $companyId,
             $filters,
+            fn (): array => $service->dashboard(
+                $companyId,
+                ReportingPeriod::fromFilters($filters),
+                $filters,
+            ),
         )]);
     }
 
@@ -45,14 +62,20 @@ final class ReportingController extends Controller
         $filters = $request->validated();
         $view = (string) ($filters['view'] ?? 'sales');
         unset($filters['view']);
-        $report = $service->report(
-            (string) $request->user()?->company_id,
-            ReportingPeriod::fromFilters($filters),
+        $companyId = (string) $request->user()?->company_id;
+        $report = $this->cache->remember(
+            'analytics',
+            $companyId,
             $filters,
+            fn (): array => $service->report(
+                $companyId,
+                ReportingPeriod::fromFilters($filters),
+                $filters,
+            ),
         );
         $export = $exportService->make(
             $format,
-            (string) $request->user()?->company_id,
+            $companyId,
             $view,
             $report,
         );

@@ -15,7 +15,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('product_id');
 
-            $table->enum('type', ['sale', 'wholesale', 'special'])->default('sale');
+            $table->string('type')->default('sale');
 
             $table->decimal('price', 12, 2);
 

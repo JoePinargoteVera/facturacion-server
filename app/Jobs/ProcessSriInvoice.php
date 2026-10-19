@@ -21,7 +21,7 @@ class ProcessSriInvoice implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
     public int $tries = 5;
 
-    public int $timeout = 60;
+    public int $timeout = 150;
 
     public int $uniqueFor = 300;
 
@@ -42,7 +42,7 @@ class ProcessSriInvoice implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
     public function middleware(): array
     {
-        return [(new WithoutOverlapping("sri:{$this->documentId}"))->expireAfter(90)->releaseAfter(10)];
+        return [(new WithoutOverlapping("sri:{$this->documentId}"))->expireAfter(180)->releaseAfter(10)];
     }
 
     public function backoff(): array

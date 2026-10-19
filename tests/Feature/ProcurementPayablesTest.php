@@ -35,7 +35,7 @@ it('asocia el producto al proveedor al guardar la compra', function (): void {
     expect(DB::table('product_partner')->where('company_id', $context['company']->id)
         ->where('product_id', $context['product']->id)->where('partner_id', $supplier->id)->count())->toBe(1);
     $this->withHeaders($headers)->getJson('/api/products')->assertOk()
-        ->assertJsonPath('data.0.supplier_ids.0', $supplier->id);
+        ->assertJsonPath('data.data.0.supplier_ids.0', $supplier->id);
 });
 
 it('descuenta lotes por vencimiento y conserva la trazabilidad del movimiento', function (): void {
@@ -376,7 +376,7 @@ function procurementHeaders(string $companyId): array
     $names = [
         'partners.create', 'partners.read', 'purchases.create', 'purchases.read', 'purchases.update',
         'purchases.receive', 'purchases.cancel', 'purchases.return', 'purchases.attach',
-        'payables.read', 'payables.pay', 'payables.reverse', 'inventory.read',
+        'payables.read', 'payables.pay', 'payables.reverse', 'inventory.read', 'products.read',
     ];
     $permissions = collect($names)->map(fn (string $name) => Permission::query()->firstOrCreate(['name' => $name], [
         'id' => (string) Str::uuid(), 'description' => $name, 'active' => true,

@@ -8,7 +8,7 @@ use App\Http\Requests\Category\StoreCategoryRequest;
 use App\Http\Requests\Category\UpdateCategoryRequest;
 use App\Models\Category;
 use App\Support\ApiResponse;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 use Illuminate\Http\Request;
 
 class CategoryController extends Controller

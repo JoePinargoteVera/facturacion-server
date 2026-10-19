@@ -60,8 +60,6 @@ return new class extends Migration
         });
 
         if (DB::getDriverName() === 'pgsql') {
-            DB::statement("ALTER TABLE pos_refunds ADD CONSTRAINT pos_refunds_status_valid CHECK (status IN ('completed', 'reversed'))");
-            DB::statement("ALTER TABLE pos_refunds ADD CONSTRAINT pos_refunds_fiscal_valid CHECK (fiscal_status IN ('not_required', 'credit_note_required', 'credit_note_issued'))");
             DB::statement('ALTER TABLE pos_refunds ADD CONSTRAINT pos_refunds_total_positive CHECK (total > 0)');
             DB::statement('ALTER TABLE pos_refund_items ADD CONSTRAINT pos_refund_items_values_positive CHECK (quantity > 0 AND total > 0)');
         }

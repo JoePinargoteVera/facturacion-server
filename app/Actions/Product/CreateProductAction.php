@@ -4,12 +4,15 @@ namespace App\Actions\Product;
 
 use App\Models\Product;
 use App\Models\ProductPrice;
+use App\Services\CompanyCodeGenerator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class CreateProductAction
 {
+    public function __construct(private readonly CompanyCodeGenerator $codes) {}
+
     public function execute(array $data): Model
     {
         return DB::transaction(function () use ($data) {
@@ -18,7 +21,7 @@ class CreateProductAction
                 'company_id' => $data['company_id'],
                 'name' => $data['name'],
                 'description' => $data['description'] ?? null,
-                'sku' => $data['sku'] ?? null,
+                'sku' => ($data['sku'] ?? null) ?: $this->codes->productSku((string) $data['company_id'], (string) $data['name']),
                 'barcode' => $data['barcode'] ?? null,
                 'category_id' => $data['category_id'] ?? null,
                 'type' => $data['type'] ?? 'product',

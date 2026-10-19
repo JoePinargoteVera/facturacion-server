@@ -198,12 +198,8 @@ return new class extends Migration
 
         DB::statement("ALTER TABLE cash_registers ADD CONSTRAINT cash_registers_text_valid CHECK (btrim(name) <> '' AND btrim(code) <> '')");
         DB::statement("ALTER TABLE cash_registers ADD CONSTRAINT cash_registers_sri_codes_valid CHECK ((establishment IS NULL OR establishment ~ '^[0-9]{3}$') AND (emission_point IS NULL OR emission_point ~ '^[0-9]{3}$'))");
-        DB::statement("ALTER TABLE cash_sessions ADD CONSTRAINT cash_sessions_status_valid CHECK (status IN ('open', 'closing', 'closed', 'cancelled'))");
         DB::statement('ALTER TABLE cash_sessions ADD CONSTRAINT cash_sessions_amounts_valid CHECK (opening_amount >= 0 AND (counted_cash IS NULL OR counted_cash >= 0))');
-        DB::statement("ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_type_valid CHECK (type IN ('opening', 'sale', 'refund', 'cash_in', 'cash_out', 'expense', 'withdrawal', 'deposit', 'adjustment', 'reversal'))");
-        DB::statement("ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_direction_valid CHECK (direction IN ('in', 'out'))");
         DB::statement('ALTER TABLE cash_movements ADD CONSTRAINT cash_movements_amount_positive CHECK (amount > 0)');
-        DB::statement("ALTER TABLE payment_methods ADD CONSTRAINT payment_methods_type_valid CHECK (type IN ('cash', 'bank_transfer', 'card', 'check', 'credit', 'other'))");
         DB::statement('ALTER TABLE payments ADD CONSTRAINT payments_tender_valid CHECK ((received_amount IS NULL OR received_amount >= amount) AND change_amount >= 0)');
     }
 };

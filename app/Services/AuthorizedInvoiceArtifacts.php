@@ -44,6 +44,16 @@ class AuthorizedInvoiceArtifacts
 
     public function ridePdf(Document $document): string
     {
+        return Pdf::loadView('pdf.invoice-ride', [
+            'ride' => $this->rideData($document),
+        ])
+            ->setPaper('a4')
+            ->output();
+    }
+
+    /** @return array<string, mixed> */
+    public function rideData(Document $document): array
+    {
         $this->ensureAuthorized($document);
         $document->loadMissing([
             'company',
@@ -56,11 +66,7 @@ class AuthorizedInvoiceArtifacts
 
         $authorization = $this->authorizationNode((array) $document->sri_response);
 
-        return Pdf::loadView('pdf.invoice-ride', [
-            'ride' => $this->rideData->build($document, $authorization),
-        ])
-            ->setPaper('a4')
-            ->output();
+        return $this->rideData->build($document, $authorization);
     }
 
     private function ensureAuthorized(Document $document): void

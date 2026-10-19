@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Contracts\ObjectStorage;
 use App\Models\Concerns\BelongsToCompany;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Storage;
 
 final class ProductImage extends Model
 {
@@ -29,7 +29,7 @@ final class ProductImage extends Model
 
     public function getUrlAttribute(): string
     {
-        return Storage::disk('public')->url($this->path);
+        return app(ObjectStorage::class)->publicUrl('public_images', $this->path);
     }
 
     public function tenantCompanyIdForCreation(): ?string

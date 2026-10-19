@@ -1,6 +1,6 @@
 <?php
 
-namespace App\support;
+namespace App\Support;
 
 use App\Models\Category;
 use App\Models\Company;
@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\ProductionOrder;
 use App\Models\Sequence;
 use App\Models\Tax;
+use App\Services\PromotionService;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
@@ -105,6 +106,7 @@ class SerializedData
             'default_discount_percent' => $product->default_discount_percent !== null
                 ? (float) $product->default_discount_percent
                 : null,
+            'promotions' => app(PromotionService::class)->advertisedForProduct($product),
             'tax_id' => $product->tax_id,
             'tax_included' => (bool) $product->tax_included,
             'price' => $product->latestPrice?->price !== null ? (string) $product->latestPrice->price : null,
@@ -135,6 +137,7 @@ class SerializedData
 
         return [
             'id' => $product->id,
+            'category_id' => $product->category_id,
             'company_id' => $product->company_id,
             'name' => $product->name,
             'description' => $product->description,

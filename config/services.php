@@ -22,13 +22,6 @@ return [
         'key' => env('RESEND_API_KEY'),
     ],
 
-    'appwrite' => [
-        'project_id' => env('APPWRITE_PROJECT_ID'),
-        'endpoint' => env('APPWRITE_API_ENDPOINT'),
-        'api_key' => env('APPWRITE_API_KEY'),
-        'bucket_id' => env('APPWRITE_BUCKET_ID'),
-    ],
-
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),
@@ -63,9 +56,10 @@ return [
 
     'xml_signer' => [
         'url' => env('XML_SIGNER_URL', 'http://localhost:8081'),
-        'timeout' => (int) env('XML_SIGNER_TIMEOUT', 20),
+        'ca_certificate' => env('XML_SIGNER_CA_CERTIFICATE'),
+        'timeout' => (int) env('XML_SIGNER_TIMEOUT', 90),
         'connect_timeout' => (int) env('XML_SIGNER_CONNECT_TIMEOUT', 5),
-        'retries' => (int) env('XML_SIGNER_RETRIES', 2),
+        'retries' => (int) env('XML_SIGNER_RETRIES', 1),
         'retry_sleep_ms' => (int) env('XML_SIGNER_RETRY_SLEEP_MS', 300),
         'token' => env('XML_SIGNER_TOKEN'),
         'keystore_path' => env('XML_SIGNER_KEYSTORE_PATH'),

@@ -27,6 +27,7 @@ final readonly class PosSaleService
         private IssueInvoiceAction $issueInvoice,
         private PaymentLedgerService $payments,
         private CashSessionService $cash,
+        private PromotionService $promotions,
     ) {}
 
     /** @param array<string, mixed> $payload
@@ -70,6 +71,11 @@ final readonly class PosSaleService
                 'issue_date' => now()->toDateString(),
                 'currency' => 'USD',
             ];
+            $invoiceData['items'] = $this->promotions->apply(
+                (string) $actor->company_id,
+                $payload['items'],
+                $payload['partner_id'] ?? null,
+            )['items'];
 
             $document = $this->draftForSale($invoiceData, $session);
             $total = $this->money($document->total);

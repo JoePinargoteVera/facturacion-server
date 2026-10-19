@@ -14,7 +14,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 
 final readonly class CustomerPortalService
 {
-    public function __construct(private InvoiceCalculationService $calculator) {}
+    public function __construct(private InvoiceCalculationService $calculator, private PromotionService $promotions) {}
 
     public function documentsQuery(Partner $partner): Builder
     {
@@ -30,7 +30,7 @@ final readonly class CustomerPortalService
     public function document(Partner $partner, string $id): Document
     {
         return $this->documentsQuery($partner)
-            ->with(['company:id,name,trade_name,ruc,email,phone,address', 'items.product:id,name,sku', 'receivables:id,document_id,due_date,amount,paid_amount,balance,status', 'payments:id,document_id,payment_method_id,method,amount,currency,reference,payment_date,entry_type', 'payments.paymentMethod:id,name'])
+            ->with(['company:id,name,trade_name,ruc,email,phone,address,environment', 'items.product:id,name,sku', 'receivables:id,document_id,due_date,amount,paid_amount,balance,status', 'payments:id,document_id,payment_method_id,method,amount,currency,reference,payment_date,entry_type', 'payments.paymentMethod:id,name'])
             ->whereKey($id)->firstOrFail();
     }
 
@@ -77,8 +77,14 @@ final readonly class CustomerPortalService
     public function productsQuery(Partner $partner): Builder
     {
         return Product::withoutGlobalScopes()->where('company_id', $partner->company_id)->where('active', true)->where('type', '!=', 'raw_material')
-            ->whereHas('prices', fn (Builder $q) => $q->withoutGlobalScopes()->where('active', true)->where('type', 'sale')->where(fn (Builder $d) => $d->whereNull('starts_at')->orWhere('starts_at', '<=', now()))->where(fn (Builder $d) => $d->whereNull('ends_at')->orWhere('ends_at', '>=', now())))
-            ->with(['category:id,name', 'tax:id,name,percentage', 'baseUnit:id,name,symbol', 'images'])
+            ->whereHas('prices', fn ($q) => $q->withoutGlobalScopes()->where('active', true)->where('type', 'sale')->where(fn (Builder $d) => $d->whereNull('starts_at')->orWhere('starts_at', '<=', now()))->where(fn (Builder $d) => $d->whereNull('ends_at')->orWhere('ends_at', '>=', now())))
+            ->with([
+                'category:id,name', 'tax:id,name,percentage', 'baseUnit:id,name,symbol', 'images',
+                'prices' => fn ($q) => $q->withoutGlobalScopes()->where('active', true)->where('type', 'sale')
+                    ->where(fn (Builder $d) => $d->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+                    ->where(fn (Builder $d) => $d->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
+                    ->orderByDesc('starts_at')->orderByDesc('created_at'),
+            ])
             ->withSum('inventories as stock_total', 'stock')->withSum('inventories as reserved_stock_total', 'reserved_stock')->withSum('inventories as min_stock_total', 'min_stock');
     }
 
@@ -89,6 +95,10 @@ final readonly class CustomerPortalService
 
     public function currentPrice(Product $product): mixed
     {
+        if ($product->relationLoaded('prices')) {
+            return $product->prices->first();
+        }
+
         return $product->prices()->withoutGlobalScopes()->where('active', true)->where('type', 'sale')
             ->where(fn (Builder $q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where(fn (Builder $q) => $q->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
@@ -99,7 +109,13 @@ final readonly class CustomerPortalService
     {
         $ids = collect($requested)->pluck('product_id')->map(fn ($id) => (string) $id)->unique();
         $products = Product::withoutGlobalScopes()->where('company_id', $partner->company_id)->whereIn('id', $ids)
-            ->with(['tax', 'prices', 'category'])->get()->keyBy('id');
+            ->with([
+                'tax', 'category',
+                'prices' => fn ($q) => $q->withoutGlobalScopes()->where('active', true)->where('type', 'sale')
+                    ->where(fn (Builder $d) => $d->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+                    ->where(fn (Builder $d) => $d->whereNull('ends_at')->orWhere('ends_at', '>=', now()))
+                    ->orderByDesc('starts_at')->orderByDesc('created_at'),
+            ])->get()->keyBy('id');
         $unavailable = [];
         $items = [];
         foreach ($requested as $line) {
@@ -115,7 +131,12 @@ final readonly class CustomerPortalService
         if ($items === []) {
             return ['calculated_at' => now()->toIso8601String(), 'currency' => 'USD', 'lines' => [], 'unavailable_items' => $unavailable, 'totals' => null, 'disclaimer' => $this->quoteDisclaimer()];
         }
-        $result = $this->calculator->calculate((string) $partner->company_id, $items, 'USD')->toArray();
+        $offers = $this->promotions->apply((string) $partner->company_id, $items);
+        $result = $this->calculator->calculate((string) $partner->company_id, $offers['items'], 'USD')->toArray();
+        $result['lines'] = array_map(
+            static fn (array $line, int $index): array => [...$line, 'promotion_rules' => $offers['candidates'][$index] ?? []],
+            $result['lines'], array_keys($result['lines']),
+        );
 
         return ['calculated_at' => now()->toIso8601String(), 'currency' => $result['currency'], 'lines' => $result['lines'], 'unavailable_items' => $unavailable, 'totals' => collect($result)->except('lines')->all(), 'disclaimer' => $this->quoteDisclaimer()];
     }
@@ -132,13 +153,16 @@ final readonly class CustomerPortalService
         return $data;
     }
 
-    public function serializeProduct(Product $product): array
+    public function serializeProduct(Product $product, ?Partner $partner = null): array
     {
         $price = $this->currentPrice($product);
+        $promotions = $this->promotions->advertisedForProduct($product);
+        $discount = $price ? $this->promotions->unitDiscountForProduct($product, (float) $price->price, $partner?->id) : 0.0;
+        $promotionalPrice = $discount > 0 ? number_format(max(0, (float) $price->price - $discount), 2, '.', '') : null;
         $available = max(0, (float) ($product->stock_total ?? 0) - (float) ($product->reserved_stock_total ?? 0));
         $availability = ! $product->tracksInventory() ? 'available' : ($available <= 0 ? 'out_of_stock' : ($available <= (float) ($product->min_stock_total ?? 0) ? 'low_stock' : 'available'));
 
-        return ['id' => $product->id, 'name' => $product->name, 'description' => $product->description, 'sku' => $product->sku, 'type' => $product->type, 'category' => $product->category ? ['id' => $product->category->id, 'name' => $product->category->name] : null, 'unit' => $product->baseUnit ? ['name' => $product->baseUnit->name, 'symbol' => $product->baseUnit->symbol] : null, 'price' => $price ? (string) $price->price : null, 'currency' => $price?->currency ?? 'USD', 'tax_included' => (bool) $product->tax_included, 'tax' => $product->tax ? ['name' => $product->tax->name, 'rate' => (string) $product->tax->percentage] : null, 'availability' => $availability, 'available_quantity' => $product->tracksInventory() ? (string) $available : null, 'images' => $product->images->map(fn ($image) => ['id' => $image->id, 'url' => $image->url, 'alt_text' => $image->alt_text, 'is_primary' => (bool) $image->is_primary, 'sort_order' => (int) $image->sort_order])->values()->all()];
+        return ['id' => $product->id, 'name' => $product->name, 'description' => $product->description, 'sku' => $product->sku, 'type' => $product->type, 'category' => $product->category ? ['id' => $product->category->id, 'name' => $product->category->name] : null, 'unit' => $product->baseUnit ? ['name' => $product->baseUnit->name, 'symbol' => $product->baseUnit->symbol] : null, 'price' => $price ? (string) $price->price : null, 'promotional_price' => $promotionalPrice, 'currency' => $price?->currency ?? 'USD', 'tax_included' => (bool) $product->tax_included, 'tax' => $product->tax ? ['name' => $product->tax->name, 'rate' => (string) $product->tax->percentage] : null, 'availability' => $availability, 'available_quantity' => $product->tracksInventory() ? (string) $available : null, 'images' => $product->images->map(fn ($image) => ['id' => $image->id, 'url' => $image->url, 'alt_text' => $image->alt_text, 'is_primary' => (bool) $image->is_primary, 'sort_order' => (int) $image->sort_order])->values()->all(), 'promotions' => $promotions];
     }
 
     private function quoteDisclaimer(): string

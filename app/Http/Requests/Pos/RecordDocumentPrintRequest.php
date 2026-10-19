@@ -17,8 +17,8 @@ final class RecordDocumentPrintRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'document_kind' => ['required', Rule::in(['ticket', 'ride'])],
-            'paper_width_mm' => ['nullable', 'integer', Rule::in([58, 80])],
+            'document_kind' => ['required', Rule::in(config('allowed_values.print_kinds'))],
+            'paper_width_mm' => ['nullable', 'integer', Rule::in(config('allowed_values.print_widths_mm'))],
         ];
     }
 }

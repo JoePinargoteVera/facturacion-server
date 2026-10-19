@@ -593,11 +593,28 @@ class SriService
 
     private function buildSoapClient(string $wsdl): SoapClient
     {
+        if (app()->isProduction() && parse_url($wsdl, PHP_URL_SCHEME) !== 'https') {
+            throw new RuntimeException('Los servicios SOAP del SRI deben usar HTTPS en produccion.');
+        }
+
+        $tlsOptions = [
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+        ];
+
+        if (defined('STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT')) {
+            $tlsOptions['crypto_method'] = STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT
+                | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+        } else {
+            $tlsOptions['crypto_method'] = STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+        }
+
         return new SoapClient($wsdl, [
             'exceptions' => true,
             'trace' => false,
             'cache_wsdl' => WSDL_CACHE_MEMORY,
             'connection_timeout' => (int) config('services.sri.soap_connection_timeout', 15),
+            'stream_context' => stream_context_create(['ssl' => $tlsOptions]),
         ]);
     }
 

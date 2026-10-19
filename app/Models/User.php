@@ -95,6 +95,16 @@ class User extends Authenticatable implements JWTSubject
 
     public function permissions()
     {
+        if ($this->relationLoaded('roles')
+            && $this->roles->every(fn (Role $role): bool => $role->relationLoaded('permissions'))) {
+            return $this->roles
+                ->pluck('permissions')
+                ->flatten()
+                ->pluck('name')
+                ->unique()
+                ->values();
+        }
+
         return $this->roles()
             ->with('permissions')
             ->get()
@@ -119,8 +129,8 @@ class User extends Authenticatable implements JWTSubject
 
     public function isAdmin(): bool
     {
-        return $this->roles()
-            ->whereRaw('LOWER(name) = ?', ['admin'])
-            ->exists();
+        return $this->relationLoaded('roles')
+            ? $this->roles->contains(fn (Role $role): bool => mb_strtolower($role->name) === 'admin')
+            : $this->roles()->whereRaw('LOWER(name) = ?', ['admin'])->exists();
     }
 }

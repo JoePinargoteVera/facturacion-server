@@ -18,7 +18,7 @@ return new class extends Migration
             $table->uuid('product_id');
             $table->uuid('warehouse_id')->nullable();
 
-            $table->enum('type', ['in', 'out', 'adjustment']); // in | out | adjustment
+            $table->string('type');
             $table->decimal('quantity', 12, 2);
             $table->string('batch')->nullable();
             $table->string('reason')->nullable();

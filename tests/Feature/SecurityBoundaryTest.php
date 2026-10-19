@@ -1,9 +1,14 @@
 <?php
 
 use App\Models\Company;
+use App\Models\CashRegister;
+use App\Models\PaymentMethod;
 use App\Models\DigitalCertificate;
+use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\Tax;
+use App\Models\Warehouse;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -50,6 +55,17 @@ it('creates a new company during registration instead of accepting company or ro
         ->and($user->company->ruc)->toBe('1799999999002')
         ->and($user->roles()->where('name', 'Admin')->exists())->toBeTrue()
         ->and($response->json('token'))->toBeString();
+
+    $warehouse = Warehouse::withoutGlobalScopes()->where('company_id', $user->company_id)->firstOrFail();
+    $register = CashRegister::withoutGlobalScopes()->where('company_id', $user->company_id)->firstOrFail();
+    $paymentMethod = PaymentMethod::withoutGlobalScopes()->where('company_id', $user->company_id)->firstOrFail();
+    $tax = Tax::withoutGlobalScopes()->where('company_id', $user->company_id)->firstOrFail();
+
+    expect($warehouse->is_default)->toBeTrue()
+        ->and($register->code)->toBe('CAJ-001')
+        ->and($register->warehouse_id)->toBe($warehouse->id)
+        ->and($paymentMethod->type)->toBe('cash')
+        ->and($tax->sri_code)->toBe('4');
 });
 
 it('requires authentication for setup endpoints and never trusts a requested company id', function (): void {
@@ -106,7 +122,9 @@ it('keeps the facturador role out of product creation and reports', function ():
 
     expect($facturador->permissions()->where('name', 'products.read')->exists())->toBeTrue()
         ->and($facturador->permissions()->where('name', 'products.create')->exists())->toBeFalse()
-        ->and($facturador->permissions()->where('name', 'reports.view')->exists())->toBeFalse();
+        ->and($facturador->permissions()->where('name', 'reports.view')->exists())->toBeFalse()
+        ->and(Permission::query()->where('name', 'cash.registers.manage')->value('description'))
+        ->toBe('Crea y modifica cajas en Administración.');
 
     $this->withHeaders($headers)
         ->getJson('/api/products')

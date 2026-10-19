@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Invoice\PreviewInvoiceRequest;
 use App\Http\Requests\Pos\PosSaleRequest;
 use App\Http\Requests\Pos\RecordDocumentPrintRequest;
 use App\Http\Requests\Pos\RefundPosSaleRequest;
@@ -18,12 +19,15 @@ use App\Models\PaymentMethod;
 use App\Models\PaymentTerm;
 use App\Models\PosRefundItem;
 use App\Models\PosSuspendedSale;
+use App\Models\Product;
 use App\Models\Tax;
 use App\Services\CashSessionService;
+use App\Services\InvoiceCalculationService;
 use App\Services\PaymentLedgerService;
 use App\Services\PosRefundService;
 use App\Services\PosSaleService;
-use App\support\SerializedData;
+use App\Services\PromotionService;
+use App\Support\SerializedData;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +35,21 @@ use RuntimeException;
 
 final class PosController extends Controller
 {
+    public function preview(PreviewInvoiceRequest $request, PromotionService $promotions, InvoiceCalculationService $calculator): JsonResponse
+    {
+        $payload = $request->validated();
+        $applied = $promotions->apply(
+            (string) $request->user()->company_id,
+            $payload['items'],
+            $request->input('partner_id'),
+        );
+        $result = $calculator->calculate((string) $request->user()->company_id, $applied['items']);
+
+        return response()->json(['data' => [
+            ...$result->toArray(), 'promotions' => $applied['applied'],
+        ]]);
+    }
+
     public function setup(Request $request, CashSessionService $cash): JsonResponse
     {
         $methods = PaymentMethod::query()->where('active', true)->orderBy('name')->get()->map(fn (PaymentMethod $method): array => [
@@ -42,6 +61,7 @@ final class PosController extends Controller
             'requires_reference' => (bool) $method->requires_reference,
         ])->values();
         $terms = PaymentTerm::query()->where('active', true)->orderBy('days')->get(['id', 'name', 'days']);
+        $taxes = Tax::query()->where('active', true)->orderBy('percentage')->get(['id', 'name', 'percentage', 'sri_code']);
         $session = $cash->current($request->user());
 
         return response()->json(['data' => [
@@ -49,6 +69,7 @@ final class PosController extends Controller
             'allow_credit_sales' => (bool) $request->user()?->company?->allow_credit_sales,
             'payment_methods' => $methods,
             'payment_terms' => $terms,
+            'taxes' => $taxes,
             'permissions' => $request->user()?->permissions()->values()->all() ?? [],
         ]]);
     }
@@ -177,11 +198,15 @@ final class PosController extends Controller
     private function serializeSuspended(PosSuspendedSale $sale): array
     {
         $taxes = Tax::query()->whereIn('id', collect($sale->items)->pluck('tax_id')->filter())->get()->keyBy('id');
-        $items = collect($sale->items)->map(function (array $item) use ($taxes): array {
+        $products = Product::query()->whereIn('id', collect($sale->items)->pluck('product_id')->filter())->get(['id', 'type', 'tax_id'])->keyBy('id');
+        $items = collect($sale->items)->map(function (array $item) use ($taxes, $products): array {
             $tax = $taxes->get($item['tax_id'] ?? null);
+            $product = $products->get($item['product_id'] ?? null);
 
             return [
                 ...$item,
+                'product_type' => $product?->type ?? 'product',
+                'product_tax_id' => $product?->tax_id,
                 'tax_rate' => $tax ? (float) $tax->percentage : 0,
                 'tax' => $tax ? ['id' => $tax->id, 'name' => $tax->name, 'percentage' => (float) $tax->percentage] : null,
             ];

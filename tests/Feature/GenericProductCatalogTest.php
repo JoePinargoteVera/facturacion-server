@@ -14,6 +14,30 @@ use Tymon\JWTAuth\Facades\JWTAuth;
 
 uses(RefreshDatabase::class);
 
+it('asigna SKU del nombre consecutivos por empresa cuando no se indica uno', function (): void {
+    [$company, $headers] = genericCatalogIdentity();
+    Product::query()->forceCreate([
+        'company_id' => $company->id, 'name' => 'Café molido', 'sku' => 'CAFE-MOLIDO-007',
+        'type' => 'product', 'active' => true,
+    ]);
+
+    $lastProductId = null;
+    foreach (['CAFE-MOLIDO-008', 'CAFE-MOLIDO-009'] as $expected) {
+        $lastProductId = $this->withHeaders($headers)->postJson('/api/products', [
+            'name' => 'Café molido',
+            'type' => 'product',
+            'track_inventory' => false,
+        ])->assertCreated()->assertJsonPath('data.sku', $expected)->json('data.id');
+    }
+
+    Product::query()->whereKey($lastProductId)->delete();
+    $this->withHeaders($headers)->postJson('/api/products', [
+        'name' => 'Café molido',
+        'type' => 'product',
+        'track_inventory' => false,
+    ])->assertCreated()->assertJsonPath('data.sku', 'CAFE-MOLIDO-009');
+});
+
 it('busca el catalogo por servidor y resuelve codigos exactos dentro del tenant', function (): void {
     [$company, $headers] = genericCatalogIdentity();
     $otherCompany = genericCatalogCompany('Otra empresa');

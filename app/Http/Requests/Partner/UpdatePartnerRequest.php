@@ -27,7 +27,9 @@ class UpdatePartnerRequest extends FormRequest
         $prepared = [
             'identification' => is_string($this->input('identification')) ? trim($this->input('identification')) : $this->input('identification'),
         ];
-        if ($identificationType !== null) $prepared['identification_type'] = $identificationType;
+        if ($identificationType !== null) {
+            $prepared['identification_type'] = $identificationType;
+        }
         if (! $this->has('roles') && $this->filled('type')) {
             $prepared['roles'] = [$this->input('type')];
         }
@@ -38,11 +40,11 @@ class UpdatePartnerRequest extends FormRequest
     {
         return [
             'company_id' => ['sometimes', 'uuid', Rule::in([(string) $this->user()?->company_id])],
-            'type' => ['sometimes', 'required', 'in:customer,supplier'],
-            'roles' => ['sometimes', 'required', 'array', 'min:1', 'max:2'],
-            'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
+            'type' => ['sometimes', 'required', Rule::in(config('allowed_values.partner_types'))],
+            'roles' => ['sometimes', 'required', 'array', 'min:1', 'max:'.count(config('allowed_values.partner_types'))],
+            'roles.*' => ['required', 'distinct', Rule::in(config('allowed_values.partner_types'))],
             'name' => ['sometimes', 'required', 'string', 'max:255'],
-            'identification_type' => ['sometimes', 'nullable', 'in:ci,ruc,passport'],
+            'identification_type' => ['sometimes', 'nullable', Rule::in(config('allowed_values.identification_types'))],
             'identification' => ['sometimes', 'nullable', 'string', 'max:20'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:50'],

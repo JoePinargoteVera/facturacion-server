@@ -4,19 +4,22 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Contracts\ObjectStorage;
 use App\Http\Requests\Purchase\StorePurchaseAttachmentRequest;
 use App\Models\Purchase;
 use App\Models\PurchaseAttachment;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final class PurchaseAttachmentController extends Controller
 {
+    public function __construct(private readonly ObjectStorage $storage) {}
+
     public function store(StorePurchaseAttachmentRequest $request, Purchase $purchase): JsonResponse
     {
         $file = $request->file('file');
@@ -28,19 +31,19 @@ final class PurchaseAttachmentController extends Controller
 
         $extension = strtolower((string) ($file->guessExtension() ?: $file->getClientOriginalExtension()));
         $name = (string) Str::uuid().($extension !== '' ? '.'.$extension : '');
-        $path = $file->storeAs("purchases/{$purchase->company_id}/{$purchase->id}", $name, 'local');
-        abort_unless(is_string($path), 500, 'No se pudo almacenar el adjunto.');
+        $path = "purchases/{$purchase->company_id}/{$purchase->id}/{$name}";
+        $this->storage->put('private_files', $path, (string) file_get_contents($file->getRealPath()), $file->getMimeType() ?: 'application/octet-stream');
 
         try {
             $attachment = PurchaseAttachment::query()->create([
                 'company_id' => $purchase->company_id, 'purchase_id' => $purchase->id,
-                'uploaded_by' => $request->user()?->getAuthIdentifier(), 'disk' => 'local', 'path' => $path,
+                'uploaded_by' => $request->user()?->getAuthIdentifier(), 'disk' => $this->storage->driver(), 'path' => $path,
                 'original_name' => $file->getClientOriginalName(),
                 'mime_type' => $file->getMimeType() ?: 'application/octet-stream',
                 'size' => $file->getSize(), 'sha256' => $sha256,
             ]);
         } catch (QueryException $exception) {
-            Storage::disk('local')->delete($path);
+            $this->storage->delete('private_files', $path);
             $existing = $purchase->attachments()->where('sha256', $sha256)->first();
             if (! $existing) {
                 throw $exception;
@@ -52,11 +55,13 @@ final class PurchaseAttachmentController extends Controller
         return response()->json(['data' => $this->payload($attachment)], 201);
     }
 
-    public function download(Request $request, Purchase $purchase, PurchaseAttachment $attachment): BinaryFileResponse
+    public function download(Request $request, Purchase $purchase, PurchaseAttachment $attachment): SymfonyResponse
     {
         $this->ensureAttachment($purchase, $attachment);
-        abort_unless(Storage::disk($attachment->disk)->exists($attachment->path), 404, 'Adjunto no encontrado.');
-        $response = response()->download(Storage::disk($attachment->disk)->path($attachment->path), $attachment->original_name, ['Content-Type' => $attachment->mime_type]);
+        $response = response($this->storage->get('private_files', $attachment->path), 200, [
+            'Content-Type' => $attachment->mime_type,
+            'Content-Disposition' => HeaderUtils::makeDisposition(HeaderUtils::DISPOSITION_ATTACHMENT, $attachment->original_name),
+        ]);
         $response->setPrivate();
         $response->headers->set('Cache-Control', 'private, no-store');
 
@@ -66,7 +71,7 @@ final class PurchaseAttachmentController extends Controller
     public function destroy(Purchase $purchase, PurchaseAttachment $attachment): JsonResponse
     {
         $this->ensureAttachment($purchase, $attachment);
-        Storage::disk($attachment->disk)->delete($attachment->path);
+        $this->storage->delete('private_files', $attachment->path);
         $attachment->delete();
 
         return response()->json([], 204);

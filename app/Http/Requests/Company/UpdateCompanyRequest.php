@@ -37,6 +37,7 @@ class UpdateCompanyRequest extends FormRequest
             'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
             'address' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'environment' => ['sometimes', 'nullable', 'in:test,prod'],
+            'allow_credit_sales' => ['sometimes', 'boolean'],
         ];
     }
 }

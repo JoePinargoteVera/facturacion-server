@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\CustomerPortalSession;
+use App\Services\Auth\WebAuthCookies;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,7 +13,7 @@ class AuthenticateCustomerPortal
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $plainToken = $request->bearerToken();
+        $plainToken = $request->bearerToken() ?: app(WebAuthCookies::class)->portalAccessToken($request);
         $session = is_string($plainToken) && $plainToken !== ''
             ? CustomerPortalSession::query()
                 ->with('account.partner.company')

@@ -8,7 +8,7 @@ use App\Http\Requests\Partner\StorePartnerRequest;
 use App\Http\Requests\Partner\UpdatePartnerRequest;
 use App\Models\Partner;
 use App\Support\ApiResponse;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 use Illuminate\Http\Request;
 
 class PartnerController extends Controller

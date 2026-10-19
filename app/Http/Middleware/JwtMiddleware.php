@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Auth\AuthManager;
 use Illuminate\Http\Request;
+use App\Services\Auth\WebAuthCookies;
 use Symfony\Component\HttpFoundation\Response;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
@@ -18,7 +19,12 @@ class JwtMiddleware
     public function handle(Request $request, Closure $next): Response
     {
         try {
-            $user = JWTAuth::parseToken()->authenticate();
+            $bearerToken = $request->bearerToken();
+            $cookieToken = app(WebAuthCookies::class)->businessAccessToken($request);
+            $token = $bearerToken ?: $cookieToken;
+            $user = $token
+                ? JWTAuth::setToken($token)->authenticate()
+                : null;
 
             if (! $user) {
                 return response()->json(['error' => 'Unauthorized'], 401);

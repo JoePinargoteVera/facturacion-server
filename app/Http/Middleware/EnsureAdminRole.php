@@ -18,7 +18,7 @@ class EnsureAdminRole
         }
 
         if (! $user->isAdmin()) {
-            return response()->json(['message' => 'Acceso restringido para administradores', 'user' => $user->isAdmin() ], 403);
+            return response()->json(['message' => 'Acceso restringido para administradores'], 403);
         }
 
         return $next($request);

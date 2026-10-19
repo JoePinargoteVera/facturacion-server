@@ -41,7 +41,7 @@ return [
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
-            'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
+            'url' => rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage',
             'visibility' => 'public',
             'throw' => false,
             'report' => false,
@@ -58,6 +58,28 @@ return [
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
             'throw' => false,
             'report' => false,
+        ],
+
+        'railway_imagenes' => [
+            'driver' => 's3',
+            'key' => env('IMAGES_KEY'),
+            'secret' => env('IMAGES_SECRET'),
+            'region' => env('IMAGES_REGION', 'auto'),
+            'bucket' => env('IMAGES_BUCKET'),
+            'endpoint' => env('IMAGES_ENDPOINT'),
+            'use_path_style_endpoint' => false,
+            'throw' => true,
+        ],
+
+        'railway_certificados' => [
+            'driver' => 's3',
+            'key' => env('CERTS_KEY'),
+            'secret' => env('CERTS_SECRET'),
+            'region' => env('CERTS_REGION', 'auto'),
+            'bucket' => env('CERTS_BUCKET'),
+            'endpoint' => env('CERTS_ENDPOINT'),
+            'use_path_style_endpoint' => false,
+            'throw' => true,
         ],
 
     ],

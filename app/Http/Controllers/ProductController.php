@@ -2,32 +2,49 @@
 
 namespace App\Http\Controllers;
 
-use App\Actions\Product\CreateProductAction;
 use App\Actions\Inventory\CompleteProductionOrderAction;
+use App\Actions\Product\CreateProductAction;
 use App\Actions\Product\UpdateProductAction;
+use App\Contracts\ObjectStorage;
 use App\Http\Requests\Product\StoreProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
 use App\Models\Product;
 use App\Models\ProductionOrder;
 use App\Services\InventoryCostingService;
 use App\Support\ApiResponse;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 class ProductController extends Controller
 {
-    public function index()
+    public function index(Request $request): JsonResponse
     {
-        $products = Product::active()
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $term = trim((string) ($filters['search'] ?? ''));
+        $like = '%'.mb_strtolower($term).'%';
+        $query = Product::active()
             ->with(['category:id,name', 'tax:id,name,percentage,sri_code', 'baseUnit', 'latestPrice', 'latestCost', 'images', 'suppliers:partners.id,partners.name'])
-            ->orderBy('name')->get()
-            ->map(fn (Product $product) => SerializedData::serializeProduct($product));
+            ->when($term !== '', fn ($query) => $query->where(fn ($nested) => $nested
+                ->whereRaw('LOWER(name) LIKE ?', [$like])
+                ->orWhereRaw('LOWER(COALESCE(sku, ?)) LIKE ?', ['', $like])
+                ->orWhereHas('category', fn ($category) => $category->whereRaw('LOWER(name) LIKE ?', [$like]))))
+            ->orderBy('name')->orderBy('id');
+
+        $products = $query->paginate((int) ($filters['per_page'] ?? 25));
+        $products->setCollection($products->getCollection()->map(
+            fn (Product $product) => SerializedData::serializeProduct($product),
+        ));
 
         return ApiResponse::success('Productos obtenidos con exito', $products);
     }
@@ -101,16 +118,19 @@ class ProductController extends Controller
         return ApiResponse::success('Producto encontrado', SerializedData::serializeProductForSale($product));
     }
 
-    public function create(StoreProductRequest $request, CreateProductAction $action)
+    public function create(StoreProductRequest $request, CreateProductAction $action, ObjectStorage $storage)
     {
         $data = $request->validated();
         unset($data['image']);
         $path = null;
         try {
-            $product = DB::transaction(function () use ($request, $action, $data, &$path): Product {
+            $product = DB::transaction(function () use ($request, $action, $data, $storage, &$path): Product {
                 $product = $action->execute($data);
                 if ($request->hasFile('image')) {
-                    $path = $request->file('image')->store("products/{$product->id}", 'public');
+                    $file = $request->file('image');
+                    $extension = strtolower((string) ($file->guessExtension() ?: $file->getClientOriginalExtension()));
+                    $candidatePath = "products/{$product->company_id}/{$product->id}/".(string) Str::uuid().($extension !== '' ? '.'.$extension : '');
+                    $path = $storage->put('public_images', $candidatePath, (string) file_get_contents($file->getRealPath()), $file->getMimeType() ?: 'application/octet-stream');
                     $product->images()->create([
                         'company_id' => $product->company_id,
                         'path' => $path,
@@ -120,10 +140,13 @@ class ProductController extends Controller
                     ]);
                     $product->load('images');
                 }
+
                 return $product;
             });
         } catch (\Throwable $exception) {
-            if ($path) Storage::disk('public')->delete($path);
+            if ($path) {
+                $storage->delete('public_images', $path);
+            }
             throw $exception;
         }
 
@@ -304,7 +327,7 @@ class ProductController extends Controller
         }
 
         $order = ProductionOrder::query()->create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'company_id' => $product->company_id,
             'product_id' => $product->id,
             'created_by' => $request->user()->id,

@@ -15,6 +15,7 @@ use App\Models\Document;
 use App\Models\Partner;
 use App\Services\AuthorizedInvoiceArtifacts;
 use App\Services\CustomerPortalService as PortalData;
+use App\Services\Auth\WebAuthCookies;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,6 +27,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class CustomerPortalController extends Controller
 {
+    public function __construct(private readonly WebAuthCookies $webCookies) {}
+
     public function register(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -94,7 +97,11 @@ class CustomerPortalController extends Controller
         ]);
         $account->forceFill(['last_login_at' => now()])->save();
 
-        return response()->json($this->sessionResponse($session, $accessToken, $refreshToken));
+        return $this->portalAuthResponse(
+            $request,
+            $session,
+            $this->sessionResponse($session, $accessToken, $refreshToken),
+        );
     }
 
     public function resendVerification(Request $request): JsonResponse
@@ -114,16 +121,30 @@ class CustomerPortalController extends Controller
     {
         $request->attributes->get('customerPortalSession')?->delete();
 
+        if ($this->webCookies->isCookieTransport($request)) {
+            return $this->webCookies->clearPortalTokens(response()->json(['message' => 'Sesión cerrada.']));
+        }
+
         return response()->json(['message' => 'Sesión cerrada.']);
     }
 
     public function refresh(Request $request): JsonResponse
     {
-        $data = $request->validate(['refresh_token' => ['required', 'string', 'size:80']]);
-        $response = DB::transaction(function () use ($data): ?array {
+        $webTransport = $this->webCookies->isCookieTransport($request);
+        if ($webTransport) {
+            $plainRefreshToken = $this->webCookies->portalRefreshToken($request);
+            if (! $plainRefreshToken) {
+                return $this->webCookies->clearPortalTokens(response()->json(['message' => 'La sesión del portal expiró. Inicia sesión nuevamente.'], 401));
+            }
+        } else {
+            $data = $request->validate(['refresh_token' => ['required', 'string', 'size:80']]);
+            $plainRefreshToken = $data['refresh_token'];
+        }
+
+        $response = DB::transaction(function () use ($plainRefreshToken): ?array {
             $session = CustomerPortalSession::query()
                 ->with('account')
-                ->where('refresh_token_hash', hash('sha256', $data['refresh_token']))
+                ->where('refresh_token_hash', hash('sha256', $plainRefreshToken))
                 ->where('refresh_expires_at', '>', now())
                 ->lockForUpdate()
                 ->first();
@@ -141,8 +162,19 @@ class CustomerPortalController extends Controller
                 'last_used_at' => now(),
             ])->save();
 
-            return $this->sessionResponse($session, $accessToken, $refreshToken);
+            return [
+                'session' => $session,
+                'payload' => $this->sessionResponse($session, $accessToken, $refreshToken),
+            ];
         }, 3);
+
+        if ($response) {
+            return $this->portalAuthResponse($request, $response['session'], $response['payload']);
+        }
+
+        if ($webTransport) {
+            return $this->webCookies->clearPortalTokens(response()->json(['message' => 'La sesión del portal no puede renovarse.'], 401));
+        }
 
         return $response
             ? response()->json($response)
@@ -227,9 +259,19 @@ class CustomerPortalController extends Controller
         return response()->json(['data' => $portal->dashboard($this->partner($request))]);
     }
 
-    public function document(Request $request, string $document, PortalData $portal): JsonResponse
+    public function document(Request $request, string $document, PortalData $portal, AuthorizedInvoiceArtifacts $artifacts): JsonResponse
     {
-        return response()->json(['data' => $portal->serializeDocument($portal->document($this->partner($request), $document), true)]);
+        $invoice = $portal->document($this->partner($request), $document);
+        $data = $portal->serializeDocument($invoice, true);
+        if ($invoice->type === 'invoice') {
+            try {
+                $data['ride'] = $artifacts->rideData($invoice);
+            } catch (\RuntimeException) {
+                $data['ride'] = null;
+            }
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     public function documentHistory(DocumentIndexRequest $request, PortalData $portal): JsonResponse
@@ -273,17 +315,20 @@ class CustomerPortalController extends Controller
     public function products(CatalogIndexRequest $request, PortalData $portal): JsonResponse
     {
         $filters = $request->validated();
-        $query = $portal->productsQuery($this->partner($request));
+        $partner = $this->partner($request);
+        $query = $portal->productsQuery($partner);
         $query->when($filters['search'] ?? null, fn (Builder $q, string $value) => $q->where(fn (Builder $nested) => $nested->where('name', 'ilike', "%{$value}%")->orWhere('sku', 'ilike', "%{$value}%")))
             ->when($filters['category_id'] ?? null, fn (Builder $q, string $value) => $q->where('category_id', $value));
         $products = $query->orderBy('name')->paginate((int) ($filters['per_page'] ?? 24));
 
-        return response()->json(['data' => collect($products->items())->map(fn ($product) => $portal->serializeProduct($product))->values(), 'meta' => $this->pagination($products)]);
+        return response()->json(['data' => collect($products->items())->map(fn ($product) => $portal->serializeProduct($product, $partner))->values(), 'meta' => $this->pagination($products)]);
     }
 
     public function product(Request $request, string $product, PortalData $portal): JsonResponse
     {
-        return response()->json(['data' => $portal->serializeProduct($portal->catalogProduct($this->partner($request), $product))]);
+        $partner = $this->partner($request);
+
+        return response()->json(['data' => $portal->serializeProduct($portal->catalogProduct($partner, $product), $partner)]);
     }
 
     public function quotePreview(QuotePreviewRequest $request, PortalData $portal): JsonResponse
@@ -430,6 +475,27 @@ class CustomerPortalController extends Controller
             'expires_at' => $session->session_expires_at?->toIso8601String(),
             'customer' => $this->serializeAccount($session->account),
         ];
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function portalAuthResponse(Request $request, CustomerPortalSession $session, array $payload): JsonResponse
+    {
+        if (! $this->webCookies->isCookieTransport($request)) {
+            return response()->json($payload);
+        }
+
+        $accessToken = (string) $payload['access_token'];
+        $refreshToken = (string) $payload['refresh_token'];
+        unset($payload['access_token'], $payload['refresh_token']);
+        $response = response()->json($payload);
+
+        return $this->webCookies->attachPortalTokens(
+            $response,
+            $accessToken,
+            $refreshToken,
+            max(1, (int) now()->diffInMinutes($session->session_expires_at)),
+            max(1, (int) now()->diffInMinutes($session->refresh_expires_at)),
+        );
     }
 
     private function serializeAccount(CustomerPortalAccount $account): array

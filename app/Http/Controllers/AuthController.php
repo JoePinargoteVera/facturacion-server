@@ -10,6 +10,8 @@ use App\Services\Auth\CompanyInvitationService;
 use App\Services\Auth\InvitationException;
 use App\Services\Auth\RefreshTokenException;
 use App\Services\Auth\RefreshTokenService;
+use App\Services\Auth\WebAuthCookies;
+use App\Services\CompanyDefaultsProvisioner;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,13 +28,30 @@ class AuthController extends Controller
     public function __construct(
         private readonly RefreshTokenService $refreshTokens,
         private readonly CompanyInvitationService $invitations,
+        private readonly WebAuthCookies $webCookies,
+        private readonly CompanyDefaultsProvisioner $companyDefaults,
     ) {}
+
+    public function desktopSetupStatus(): JsonResponse
+    {
+        abort_unless(app()->environment('desktop'), 404);
+
+        return response()->json([
+            'setup_required' => ! User::withoutGlobalScopes()->exists(),
+        ]);
+    }
 
     public function register(RegisterRequest $request): JsonResponse
     {
         $data = $request->validated();
 
         $user = DB::transaction(function () use ($data) {
+            abort_if(
+                app()->environment('desktop') && User::withoutGlobalScopes()->exists(),
+                409,
+                'El sistema ya fue configurado. Inicia sesión con el usuario administrador.',
+            );
+
             $company = Company::query()->create([
                 'id' => (string) Str::uuid(),
                 'name' => $data['company_name'],
@@ -41,6 +60,8 @@ class AuthController extends Controller
                 'environment' => (string) config('services.sri.environment', 'test'),
                 'active' => true,
             ]);
+
+            $this->companyDefaults->ensureFor($company);
 
             $user = User::query()->create([
                 'id' => (string) Str::uuid(),
@@ -59,13 +80,13 @@ class AuthController extends Controller
         $token = JWTAuth::fromUser($user);
         $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
 
-        return response()->json([
+        return $this->authResponse($request, [
             'token' => $token,
             'refresh_token' => $refreshToken,
             'expires_in' => JWTAuth::factory()->getTTL() * 60,
             'user' => $this->serializeAuthUser($user),
             'message' => 'Usuario registrado correctamente.',
-        ], 201);
+        ], $token, $refreshToken, 201);
     }
 
     public function login(Request $request): JsonResponse
@@ -89,13 +110,13 @@ class AuthController extends Controller
         $user->loadMissing('roles.permissions');
         $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
 
-        return response()->json([
+        return $this->authResponse($request, [
             'token' => $token,
             'refresh_token' => $refreshToken,
             'user' => $this->serializeAuthUser($user),
             'expires_in' => JWTAuth::factory()->getTTL() * 60,
             'message' => 'Sesion iniciada correctamente.',
-        ]);
+        ], $token, $refreshToken);
     }
 
     public function me(Request $request): JsonResponse
@@ -161,9 +182,13 @@ class AuthController extends Controller
         ])->save();
         $this->refreshTokens->revokeAllForUser((string) $user->id);
 
-        return response()->json([
+        $response = response()->json([
             'message' => 'Contrasena actualizada. Inicia sesion nuevamente.',
         ]);
+
+        return $this->webCookies->isCookieTransport($request)
+            ? $this->webCookies->clearBusinessTokens($response)
+            : $response;
     }
 
     public function forgotPassword(Request $request): JsonResponse
@@ -217,7 +242,8 @@ class AuthController extends Controller
         $userId = $request->user()?->id;
 
         try {
-            $token = JWTAuth::parseToken()->getToken();
+            $plainAccessToken = $request->bearerToken() ?: $this->webCookies->businessAccessToken($request);
+            $token = $plainAccessToken ? JWTAuth::setToken($plainAccessToken)->getToken() : null;
             if ($token) {
                 $authenticatedUser = JWTAuth::setToken($token)->authenticate();
                 if ($authenticatedUser) {
@@ -230,26 +256,40 @@ class AuthController extends Controller
             // Logout idempotente aunque el access token no exista/expire.
         }
 
-        $refreshToken = $request->input('refresh_token');
+        $refreshToken = $this->webCookies->businessRefreshToken($request) ?? $request->input('refresh_token');
         if (is_string($refreshToken) && $refreshToken !== '') {
             $this->refreshTokens->revokeFamilyByToken($refreshToken);
         } elseif (is_string($userId) && $userId !== '') {
             $this->refreshTokens->revokeAllForUser($userId);
         }
 
-        return response()->json(['message' => 'Sesion cerrada satisfactoriamente']);
+        $response = response()->json(['message' => 'Sesion cerrada satisfactoriamente']);
+
+        return $this->webCookies->isCookieTransport($request)
+            ? $this->webCookies->clearBusinessTokens($response)
+            : $response;
     }
 
     public function refresh(Request $request): JsonResponse
     {
-        $request->validate([
-            'refresh_token' => ['required', 'string'],
-        ]);
+        $webTransport = $this->webCookies->isCookieTransport($request);
+        $plainRefreshToken = $webTransport
+            ? $this->webCookies->businessRefreshToken($request)
+            : $request->validate(['refresh_token' => ['required', 'string']])['refresh_token'];
+
+        if (! is_string($plainRefreshToken) || $plainRefreshToken === '') {
+            if ($webTransport) {
+                return $this->webCookies->clearBusinessTokens(response()->json(['message' => 'La sesión web expiró. Inicia sesión nuevamente.'], 401));
+            }
+            return response()->json(['message' => 'La sesión web expiró. Inicia sesión nuevamente.'], 401);
+        }
 
         try {
-            $rotated = $this->refreshTokens->rotate((string) $request->input('refresh_token'), $request);
+            $rotated = $this->refreshTokens->rotate($plainRefreshToken, $request);
         } catch (RefreshTokenException $exception) {
-            return response()->json(['message' => $exception->getMessage()], 401);
+            $response = response()->json(['message' => $exception->getMessage()], 401);
+
+            return $webTransport ? $this->webCookies->clearBusinessTokens($response) : $response;
         }
 
         $user = $rotated['user'];
@@ -257,12 +297,12 @@ class AuthController extends Controller
         $newAccess = JWTAuth::fromUser($user);
         $user->loadMissing('roles.permissions');
 
-        return response()->json([
+        return $this->authResponse($request, [
             'access_token' => $newAccess,
             'refresh_token' => $newRefresh,
             'expires_in' => JWTAuth::factory()->getTTL() * 60,
             'user' => $this->serializeAuthUser($user),
-        ]);
+        ], $newAccess, $newRefresh);
     }
 
     public function invitation(string $token): JsonResponse
@@ -296,14 +336,40 @@ class AuthController extends Controller
         }
 
         $refreshToken = $this->refreshTokens->issue($user, $request)['plain'];
+        $accessToken = JWTAuth::fromUser($user);
 
-        return response()->json([
-            'token' => JWTAuth::fromUser($user),
+        return $this->authResponse($request, [
+            'token' => $accessToken,
             'refresh_token' => $refreshToken,
             'expires_in' => JWTAuth::factory()->getTTL() * 60,
             'user' => $this->serializeAuthUser($user),
             'message' => 'Invitacion aceptada correctamente.',
-        ], 201);
+        ], $accessToken, $refreshToken, 201);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function authResponse(
+        Request $request,
+        array $payload,
+        string $accessToken,
+        string $refreshToken,
+        int $status = 200,
+    ): JsonResponse {
+        if (! $this->webCookies->isCookieTransport($request)) {
+            return response()->json($payload, $status);
+        }
+
+        unset($payload['token'], $payload['access_token'], $payload['refresh_token']);
+        $response = response()->json($payload, $status);
+        $refreshMinutes = max(1, (int) config('auth.refresh_ttl_days', 7) * 1440);
+
+        return $this->webCookies->attachBusinessTokens(
+            $response,
+            $accessToken,
+            $refreshToken,
+            max(1, (int) JWTAuth::factory()->getTTL()),
+            $refreshMinutes,
+        );
     }
 
     private function resolveAdminRoleId(): string

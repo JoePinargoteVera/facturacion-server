@@ -69,8 +69,12 @@ trait Auditable
         ?array $newData = null
     ): void {
         try {
+            $companyId = $model->getAttribute('company_id')
+                ?? auth()->user()?->company_id;
+
             AuditLog::create([
                 'id' => (string) Str::uuid(),
+                'company_id' => $companyId,
                 'user_id' => auth()->id() ?? null,
                 'action' => $action,
                 'table_name' => $model->getTable(),
@@ -105,9 +109,25 @@ trait Auditable
 
         $ignored = array_values(array_unique($ignored));
 
-        return collect($data)
-            ->except($ignored)
-            ->toArray();
+        return static::redactSensitiveData(collect($data)->except($ignored)->toArray());
+    }
+
+    /** @param array<string, mixed> $data
+     *  @return array<string, mixed>
+     */
+    protected static function redactSensitiveData(array $data): array
+    {
+        $sensitive = '/password|token|secret|private.?key|certificate|keystore|credential|authorization|refresh.?token|access.?token|pkcs12|p12|encrypted|ciphertext/i';
+
+        foreach ($data as $key => $value) {
+            if (preg_match($sensitive, (string) $key) === 1) {
+                $data[$key] = '[REDACTED]';
+            } elseif (is_array($value)) {
+                $data[$key] = static::redactSensitiveData($value);
+            }
+        }
+
+        return $data;
     }
 
     protected static function resolveRecordId(Model $model): ?string

@@ -8,7 +8,10 @@ use App\Domain\Cash\CashSessionStatus;
 use App\Http\Requests\Cash\StoreCashRegisterRequest;
 use App\Http\Resources\CashRegisterResource;
 use App\Models\CashRegister;
+use App\Services\CompanyCodeGenerator;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 final class CashRegisterController extends Controller
 {
@@ -22,13 +25,20 @@ final class CashRegisterController extends Controller
         return response()->json(['data' => CashRegisterResource::collection($registers)->resolve()]);
     }
 
-    public function store(StoreCashRegisterRequest $request): JsonResponse
+    public function store(StoreCashRegisterRequest $request, CompanyCodeGenerator $codes): JsonResponse
     {
-        $register = CashRegister::query()->create([
-            ...$request->validated(),
-            'company_id' => $request->user()?->company_id,
-            'code' => strtoupper(trim((string) $request->validated('code'))),
-        ])->load('warehouse:id,name');
+        $register = DB::transaction(function () use ($request, $codes): CashRegister {
+            $data = $request->validated();
+            $companyId = (string) $request->user()?->company_id;
+
+            return CashRegister::query()->create([
+                ...$data,
+                'company_id' => $companyId,
+                'code' => filled($data['code'] ?? null)
+                    ? strtoupper(trim((string) $data['code']))
+                    : $codes->cashRegister($companyId),
+            ]);
+        })->load('warehouse:id,name');
 
         return response()->json([
             'message' => 'Caja creada.',
@@ -44,11 +54,37 @@ final class CashRegisterController extends Controller
             return response()->json(['message' => 'No se puede desactivar una caja con un turno abierto.'], 409);
         }
 
-        $cashRegister->fill([...$data, 'code' => strtoupper(trim((string) $data['code']))])->save();
+        $cashRegister->fill([
+            ...$data,
+            'code' => filled($data['code'] ?? null)
+                ? strtoupper(trim((string) $data['code']))
+                : $cashRegister->code,
+        ])->save();
 
         return response()->json([
             'message' => 'Caja actualizada.',
             'data' => (new CashRegisterResource($cashRegister->fresh('warehouse:id,name')))->resolve(),
         ]);
+    }
+
+    public function destroy(Request $request, CashRegister $cashRegister): JsonResponse
+    {
+        abort_unless((string) $cashRegister->company_id === (string) $request->user()?->company_id, 404);
+
+        return DB::transaction(function () use ($cashRegister): JsonResponse {
+            $cashRegister->newQuery()->whereKey($cashRegister->id)->lockForUpdate()->firstOrFail();
+
+            if ($cashRegister->sessions()->exists()
+                || DB::table('documents')->where('cash_register_id', $cashRegister->id)->exists()
+                || DB::table('pos_suspended_sales')->where('cash_register_id', $cashRegister->id)->exists()) {
+                return response()->json([
+                    'message' => 'Esta caja tiene actividad registrada. Desactívala para conservar el historial.',
+                ], 409);
+            }
+
+            $cashRegister->delete();
+
+            return response()->json(['message' => 'Caja eliminada.']);
+        });
     }
 }

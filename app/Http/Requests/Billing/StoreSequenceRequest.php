@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Billing;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreSequenceRequest extends FormRequest
 {
@@ -15,10 +16,11 @@ class StoreSequenceRequest extends FormRequest
     {
         return [
             'company_id' => ['required', 'uuid', 'exists:companies,id'],
-            'document_type' => ['required', 'in:invoice,credit_note,debit_note,retention,remission'],
+            'document_type' => ['required', Rule::in(config('allowed_values.sequence_document_types'))],
             'establishment' => ['required', 'regex:/^\d{3}$/'],
             'emission_point' => ['required', 'regex:/^\d{3}$/'],
-            'current_number' => ['nullable', 'integer', 'min:0'],
+            'current_number' => ['required', 'integer', 'min:0', 'max:999999998'],
+            'admin_password' => ['required', 'string'],
         ];
     }
 

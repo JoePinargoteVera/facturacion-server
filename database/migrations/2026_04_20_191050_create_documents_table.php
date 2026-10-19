@@ -15,7 +15,7 @@ return new class extends Migration
             $table->uuid('id')->primary();
             $table->uuid('company_id');
 
-            $table->enum('type', ['invoice', 'credit_note', 'debit_note'])->default('invoice');
+            $table->string('type')->default('invoice');
             $table->string('number');
             $table->string('access_key')->nullable();
 

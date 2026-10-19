@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Billing;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StorePartnerRequest extends FormRequest
 {
@@ -15,11 +16,11 @@ class StorePartnerRequest extends FormRequest
     {
         return [
             'company_id' => ['required', 'uuid', 'exists:companies,id'],
-            'type' => ['sometimes', 'in:customer,supplier'],
-            'roles' => ['required', 'array', 'min:1', 'max:2'],
-            'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
+            'type' => ['sometimes', Rule::in(config('allowed_values.partner_types'))],
+            'roles' => ['required', 'array', 'min:1', 'max:'.count(config('allowed_values.partner_types'))],
+            'roles.*' => ['required', 'distinct', Rule::in(config('allowed_values.partner_types'))],
             'name' => ['required', 'string', 'max:255'],
-            'identification_type' => ['nullable', 'in:ci,ruc,passport,cedula,pasaporte'],
+            'identification_type' => ['nullable', Rule::in(config('allowed_values.identification_types'))],
             'identification' => ['nullable', 'string', 'max:20'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],

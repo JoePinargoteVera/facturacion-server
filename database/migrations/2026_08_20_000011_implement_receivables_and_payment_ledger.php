@@ -246,11 +246,8 @@ return new class extends Migration
         DB::statement('CREATE UNIQUE INDEX payments_tenant_id_unique ON payments (company_id, id)');
         DB::statement('CREATE UNIQUE INDEX receivables_tenant_id_unique ON receivables (company_id, id)');
         DB::statement('ALTER TABLE payments ADD CONSTRAINT payments_amount_positive CHECK (amount > 0)');
-        DB::statement("ALTER TABLE payments ADD CONSTRAINT payments_entry_type_valid CHECK (entry_type IN ('receipt', 'reversal'))");
         DB::statement('ALTER TABLE receivables ADD CONSTRAINT receivables_amounts_valid CHECK (amount > 0 AND paid_amount >= 0 AND balance >= 0 AND paid_amount <= amount AND balance <= amount)');
-        DB::statement("ALTER TABLE receivables ADD CONSTRAINT receivables_status_valid CHECK (status IN ('open', 'partial', 'paid', 'overdue', 'cancelled'))");
         DB::statement('ALTER TABLE payment_allocations ADD CONSTRAINT payment_allocations_amount_positive CHECK (amount > 0)');
-        DB::statement("ALTER TABLE payment_allocations ADD CONSTRAINT payment_allocations_entry_type_valid CHECK (entry_type IN ('application', 'reversal'))");
 
         foreach ([
             ['payments', 'payments_tenant_partner_fk', '(company_id, partner_id)', 'partners (company_id, id)', 'ON DELETE SET NULL (partner_id)'],

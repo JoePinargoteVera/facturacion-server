@@ -8,7 +8,7 @@ use App\Http\Requests\Tax\StoreTaxRequest;
 use App\Http\Requests\Tax\UpdateTaxRequest;
 use App\Models\Tax;
 use App\Support\ApiResponse;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 
 class TaxController extends Controller
 {

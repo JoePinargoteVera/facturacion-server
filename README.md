@@ -9,6 +9,8 @@
 
 ## Flujo SRI listo para usar
 
+Consulta la [guía de seguridad de transporte](docs/transport-security.md) para configurar HTTPS/TLS 1.2 o superior en despliegues web y conexiones a servicios externos.
+
 El backend `facturacion-server` ya esta preparado para operar el ciclo completo de facturacion electronica:
 
 1. Configuracion de empresa, cliente, impuestos, productos, secuencia y certificado digital.
@@ -37,10 +39,12 @@ Configura estas variables en `.env`:
 - `SRI_AUTHORIZATION_ATTEMPTS` (default `5`)
 - `SRI_AUTHORIZATION_WAIT_MS` (default `1500`)
 - `SRI_SOAP_CONNECTION_TIMEOUT` (default `15`)
-- `XML_SIGNER_URL` (default `http://localhost:8081`)
-- `XML_SIGNER_TIMEOUT` (default `20`)
+- `XML_SIGNER_URL` (HTTPS obligatorio en producción; `http://localhost:8081` solo para pruebas locales)
+- `XML_SIGNER_CA_CERTIFICATE` (CA PEM opcional para un firmador HTTPS privado)
+- `XML_SIGNER_TIMEOUT` (default `90`; deja tiempo para el arranque de un firmador alojado)
 - `XML_SIGNER_CONNECT_TIMEOUT` (default `5`)
-- `XML_SIGNER_RETRIES` (default `2`)
+- `XML_SIGNER_RETRIES` (default `1`; es el número total de intentos HTTP, el worker reintenta el trabajo)
+- `DB_QUEUE_RETRY_AFTER` / `REDIS_QUEUE_RETRY_AFTER` (default `180`; debe superar el timeout del trabajo SRI de `150` segundos)
 - `XML_SIGNER_RETRY_SLEEP_MS` (default `300`)
 - `XML_SIGNER_TOKEN` (opcional)
 - `XML_SIGNER_KEYSTORE_PATH` (opcional, ruta local al `.p12` para no usar `digital_certificates`)
@@ -65,13 +69,13 @@ php artisan migrate
 Para procesar facturas con la configuracion por defecto:
 
 ```bash
-php artisan queue:work database --tries=5 --timeout=90
+php artisan queue:work database --tries=5 --timeout=150
 ```
 
 Si configuras `SRI_QUEUE=sri`, el worker debe escuchar esa cola explicitamente:
 
 ```bash
-php artisan queue:work database --queue=default,sri --tries=5 --timeout=90
+php artisan queue:work database --queue=default,sri --tries=5 --timeout=150
 ```
 
 Si activas `XML_SIGNER_REQUEST_CRYPTO_ENABLED=true`, debes configurar la misma llave AES en el microservicio:
@@ -103,6 +107,16 @@ Base: `/api/setup`
 - `POST /api/setup/certificates`
 
 `POST /api/setup/certificates` recibe el `.p12` en Base64 y su clave; el backend lo guarda encriptado y lo usa para firmar cada factura al llamar al microservicio de firma.
+
+Si el `.p12` usa un cifrado legado (por ejemplo, RC2), OpenSSL 3 debe cargar sus proveedores `default` y `legacy` **antes de iniciar PHP**. El archivo `config/openssl.cnf` ya los habilita. En PowerShell con PHP de XAMPP, inicia el servidor desde la misma terminal:
+
+```powershell
+$env:OPENSSL_CONF = (Resolve-Path .\config\openssl.cnf).Path
+$env:OPENSSL_MODULES = 'C:\xampp\php\extras\ssl'
+php artisan serve
+```
+
+Si PHP se ejecuta con Apache, define esas dos variables en el entorno del proceso de Apache y reinicia Apache. Revisa que `OPENSSL_MODULES` apunte al directorio que contiene `legacy.dll` en la instalación de PHP. Definirlas solo en `.env` no basta: Laravel carga `.env` después de que el proceso PHP se ha iniciado.
 
 Si no quieres guardar el certificado en base de datos, configura `XML_SIGNER_KEYSTORE_PATH` y `XML_SIGNER_KEYSTORE_PASSWORD` en `.env`. Cuando esas variables existan, el backend usara ese archivo local como material de firma antes de consultar `digital_certificates`.
 

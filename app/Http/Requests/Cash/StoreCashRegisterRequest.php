@@ -14,6 +14,14 @@ final class StoreCashRegisterRequest extends FormRequest
         return $this->user()?->company_id !== null;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $code = $this->input('code');
+        if (is_string($code)) {
+            $this->merge(['code' => strtoupper(trim($code)) ?: null]);
+        }
+    }
+
     public function rules(): array
     {
         $companyId = (string) $this->user()?->company_id;
@@ -21,7 +29,7 @@ final class StoreCashRegisterRequest extends FormRequest
 
         return [
             'name' => ['required', 'string', 'min:2', 'max:120'],
-            'code' => ['required', 'string', 'min:1', 'max:40', Rule::unique('cash_registers', 'code')->where('company_id', $companyId)->ignore($registerId)],
+            'code' => ['nullable', 'string', 'min:1', 'max:40', Rule::unique('cash_registers', 'code')->where('company_id', $companyId)->ignore($registerId)],
             'warehouse_id' => ['nullable', 'uuid', Rule::exists('warehouses', 'id')->where('company_id', $companyId)->where('active', true)],
             'establishment' => ['nullable', 'regex:/^\d{3}$/'],
             'emission_point' => ['nullable', 'regex:/^\d{3}$/'],

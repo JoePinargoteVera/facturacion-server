@@ -27,18 +27,10 @@ return new class extends Migration
             ->update(['issued_at' => DB::raw('COALESCE(updated_at, created_at)')]);
 
         $this->backfillIssuedSnapshots();
-
-        if (DB::getDriverName() === 'pgsql') {
-            DB::statement("ALTER TABLE documents ADD CONSTRAINT documents_status_check CHECK (status IN ('draft', 'issued', 'authorized', 'rejected', 'cancelled'))");
-        }
     }
 
     public function down(): void
     {
-        if (DB::getDriverName() === 'pgsql') {
-            DB::statement('ALTER TABLE documents DROP CONSTRAINT IF EXISTS documents_status_check');
-        }
-
         Schema::table('documents', function (Blueprint $table): void {
             $table->dropForeign(['issued_by']);
             $table->dropForeign(['cancelled_by']);

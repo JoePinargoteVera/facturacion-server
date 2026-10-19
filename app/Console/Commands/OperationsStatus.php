@@ -19,6 +19,7 @@ final class OperationsStatus extends Command
     {
         $metrics = [
             'queue.pending' => $this->count('jobs'),
+            'queue.oldest_pending_seconds' => $this->oldestPendingJobSeconds(),
             'queue.failed' => $this->count('failed_jobs'),
             'sri.active' => $this->count('sri_processes', fn ($query) => $query->whereNotIn('state', ['authorized', 'rejected'])),
             'sri.failed' => $this->count('sri_processes', fn ($query) => $query->where('state', 'failed')),
@@ -30,7 +31,13 @@ final class OperationsStatus extends Command
                 ->where('is_active', true)
                 ->whereDate('expires_at', '<', today()->toDateString())),
         ];
-        $alerts = array_filter($metrics, static fn (int $value, string $name): bool => $value > 0 && ! str_ends_with($name, '.pending'), ARRAY_FILTER_USE_BOTH);
+        $alerts = array_filter($metrics, static function (int $value, string $name): bool {
+            return match ($name) {
+                'queue.pending' => $value >= config('operations.queue_pending_alert_threshold'),
+                'queue.oldest_pending_seconds' => $value >= config('operations.queue_oldest_job_alert_seconds'),
+                default => $value > 0,
+            };
+        }, ARRAY_FILTER_USE_BOTH);
         $result = ['ok' => $alerts === [], 'metrics' => $metrics, 'alerts' => $alerts];
 
         if ($this->option('json')) {
@@ -58,5 +65,16 @@ final class OperationsStatus extends Command
         }
 
         return $query->count();
+    }
+
+    private function oldestPendingJobSeconds(): int
+    {
+        if (! Schema::hasTable('jobs')) {
+            return 0;
+        }
+
+        $createdAt = DB::table('jobs')->min('created_at');
+
+        return $createdAt === null ? 0 : max(0, now()->timestamp - (int) $createdAt);
     }
 }

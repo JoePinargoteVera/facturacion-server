@@ -14,8 +14,6 @@ class UpdateCompanyAction
 
             $company->save();
 
-            // dd($data);
-
             return $company;
         });
     }

@@ -80,10 +80,19 @@ final class PosSaleRequest extends InvoiceItemsRequest
             foreach ($this->input('items', []) as $index => $item) {
                 $product = $products->get($item['product_id'] ?? null);
                 $catalogPrice = $product?->latestPrice?->price;
-                if ($catalogPrice !== null
-                    && ! BigDecimal::of((string) ($item['unit_price'] ?? '0'))->isEqualTo(BigDecimal::of((string) $catalogPrice))
-                    && ! $this->user()?->hasPermission('pos.override_price')) {
-                    $validator->errors()->add("items.{$index}.unit_price", 'No tienes permiso para modificar el precio de catálogo.');
+                if ($product && $product->type !== 'service') {
+                    if ($catalogPrice === null
+                        || ! is_scalar($item['unit_price'] ?? null)
+                        || ! preg_match('/^\d+(?:\.\d+)?$/D', (string) $item['unit_price'])
+                        || ! BigDecimal::of((string) $item['unit_price'])->isEqualTo(BigDecimal::of((string) $catalogPrice))) {
+                        $validator->errors()->add("items.{$index}.unit_price", 'Solo se puede cambiar el precio de un servicio. Los productos deben conservar su precio de catálogo.');
+                    }
+                }
+                if ($product?->tax_id !== null && (string) ($item['tax_id'] ?? '') !== (string) $product->tax_id) {
+                    $validator->errors()->add(
+                        "items.{$index}.tax_id",
+                        'El impuesto configurado en el producto no se puede reemplazar desde el punto de venta.',
+                    );
                 }
                 if ((float) ($item['discount'] ?? 0) > 0 && ! $this->user()?->hasPermission('pos.discount')) {
                     $validator->errors()->add("items.{$index}.discount", 'No tienes permiso para aplicar descuentos.');

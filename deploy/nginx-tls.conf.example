@@ -1,0 +1,58 @@
+# Ejemplo para publicar Angular y la API Laravel en el mismo origen HTTPS.
+# Ajustar dominio, certificados, rutas de publicación y socket PHP-FPM.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name facturacion.ejemplo.com;
+
+    return 308 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name facturacion.ejemplo.com;
+
+    root /var/www/facturacion-cliente/dist/facturacion-cliente/browser;
+    index index.php;
+
+    ssl_certificate /etc/letsencrypt/live/facturacion.ejemplo.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/facturacion.ejemplo.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    location /api {
+        try_files $uri @laravel;
+    }
+
+    location = /up {
+        try_files $uri @laravel;
+    }
+
+    location ^~ /storage/ {
+        root /var/www/facturacion-server/public;
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location @laravel {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME /var/www/facturacion-server/public/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_param REQUEST_URI $request_uri;
+        fastcgi_param QUERY_STRING $query_string;
+        fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+        fastcgi_param HTTPS on;
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    }
+
+    location ~ /\. {
+        deny all;
+    }
+}

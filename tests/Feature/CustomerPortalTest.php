@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\Partner;
 use App\Models\Product;
 use App\Models\ProductPrice;
+use App\Models\Promotion;
 use App\Models\Tax;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -88,7 +89,12 @@ it('aísla documentos y perfil por el partner vinculado a la cuenta', function (
     $token = registeredPortalToken($this, '1711111111', 'owner@example.test');
 
     $this->withToken($token)->getJson('/api/portal/dashboard')->assertOk()->assertJsonPath('data.authorized_documents', 1);
-    $this->withToken($token)->getJson('/api/portal/documents/'.$invoice->id)->assertOk()->assertJsonPath('data.id', $invoice->id);
+    $this->withToken($token)->getJson('/api/portal/documents/'.$invoice->id)
+        ->assertOk()
+        ->assertJsonPath('data.id', $invoice->id)
+        ->assertJsonPath('data.ride.document.access_key', $invoice->access_key)
+        ->assertJsonPath('data.ride.buyer.identification', $partner->identification)
+        ->assertJsonPath('data.ride.totals.total', '11.50');
     $this->withToken($token)->getJson('/api/portal/documents/'.$foreignInvoice->id)->assertNotFound();
     $this->withToken($token)->putJson('/api/portal/profile', ['email' => 'contact@example.test', 'phone' => '0999999999', 'address' => 'Nueva dirección'])
         ->assertOk()->assertJsonPath('data.access_email', 'owner@example.test');
@@ -111,6 +117,36 @@ it('recalcula una cotización sin persistir documentos y detecta productos inact
     $product->update(['active' => false]);
     $this->withToken($token)->postJson('/api/portal/quote/preview', ['items' => [['product_id' => $product->id, 'quantity' => 1]]])
         ->assertOk()->assertJsonPath('data.totals', null)->assertJsonPath('data.unavailable_items.0.reason', 'inactive');
+});
+
+it('muestra en el catálogo el precio unitario promocional que aplica a la cotización', function (): void {
+    Mail::fake();
+    [$company] = portalInvoice('1744444444', 'offers@example.test');
+    $token = registeredPortalToken($this, '1744444444', 'offers@example.test');
+    $product = Product::withoutGlobalScopes()->create([
+        'company_id' => $company->id, 'name' => 'Artículo en oferta', 'type' => 'product',
+        'track_inventory' => false, 'active' => true,
+    ]);
+    ProductPrice::withoutGlobalScopes()->create([
+        'company_id' => $company->id, 'product_id' => $product->id, 'type' => 'sale',
+        'price' => 10, 'currency' => 'USD', 'active' => true,
+    ]);
+    Promotion::query()->create([
+        'company_id' => $company->id, 'name' => 'Oferta del mes', 'active' => true,
+        'scope' => 'product', 'product_id' => $product->id, 'kind' => 'percent', 'value' => 25,
+        'starts_at' => now()->subDay(), 'ends_at' => now()->addDay(),
+    ]);
+
+    $this->withToken($token)->getJson('/api/portal/catalog/products')
+        ->assertOk()->assertJsonPath('data.0.price', '10.000000')
+        ->assertJsonPath('data.0.promotional_price', '7.50');
+    $this->withToken($token)->getJson('/api/portal/catalog/products/'.$product->id)
+        ->assertOk()->assertJsonPath('data.promotional_price', '7.50');
+    $this->withToken($token)->postJson('/api/portal/quote/preview', [
+        'items' => [['product_id' => $product->id, 'quantity' => 1]],
+    ])->assertOk()->assertJsonPath('data.totals.total', '7.50')
+        ->assertJsonPath('data.lines.0.promotion_rules.0.kind', 'percent')
+        ->assertJsonPath('data.lines.0.promotion_rules.0.value', '25.00');
 });
 
 /** @return array{Company, Partner, Document} */

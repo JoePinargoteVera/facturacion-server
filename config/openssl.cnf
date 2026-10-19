@@ -2,6 +2,13 @@ openssl_conf = openssl_init
 
 [openssl_init]
 providers = provider_sect
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = tls_system_default
+
+[tls_system_default]
+MinProtocol = TLSv1.2
 
 [provider_sect]
 default = default_sect

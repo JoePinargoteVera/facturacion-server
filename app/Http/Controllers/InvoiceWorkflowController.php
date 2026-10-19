@@ -18,7 +18,7 @@ use App\Services\AuthorizedInvoiceArtifacts;
 use App\Services\InvoiceCalculationService;
 use App\Services\InvoiceDeliveryService;
 use App\Services\SriService;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\URL;
@@ -109,9 +109,10 @@ class InvoiceWorkflowController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         } catch (Throwable $e) {
+            report($e);
+
             return response()->json([
                 'message' => 'No se pudo crear/procesar la factura.',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -134,9 +135,10 @@ class InvoiceWorkflowController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         } catch (Throwable $e) {
+            report($e);
+
             return response()->json([
                 'message' => 'No se pudo ejecutar el proceso SRI.',
-                'error' => $e->getMessage(),
             ], 500);
         }
     }
@@ -206,6 +208,7 @@ class InvoiceWorkflowController extends Controller
                 'status' => $document->status,
                 'sri_status' => $document->sri_status,
                 'sri_process' => SerializedData::serializeDocument($document)['sri_process'],
+                'sri_response' => $document->sri_response,
             ],
         ]);
     }

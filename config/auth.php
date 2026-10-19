@@ -122,4 +122,5 @@ return [
     'customer_portal_session_minutes' => (int) env('CUSTOMER_PORTAL_SESSION_MINUTES', 480),
     'customer_portal_refresh_days' => (int) env('CUSTOMER_PORTAL_REFRESH_DAYS', 30),
 
+
 ];

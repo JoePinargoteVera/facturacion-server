@@ -221,7 +221,6 @@ return new class extends Migration
                 DB::statement("ALTER TABLE {$table} DROP CONSTRAINT IF EXISTS {$constraint}");
             }
             DB::statement('ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_entry_type_valid');
-            DB::statement("ALTER TABLE payments ADD CONSTRAINT payments_entry_type_valid CHECK (entry_type IN ('receipt', 'reversal'))");
         }
 
         Schema::table('expense_payments', function (Blueprint $table): void {
@@ -298,17 +297,12 @@ return new class extends Migration
 
     private function createPostgresConstraints(): void
     {
-        DB::statement("ALTER TABLE partner_roles ADD CONSTRAINT partner_roles_role_valid CHECK (role IN ('customer', 'supplier'))");
-        DB::statement("ALTER TABLE purchases ADD CONSTRAINT purchases_status_valid CHECK (status IN ('draft', 'received', 'partially_returned', 'returned', 'cancelled'))");
         DB::statement('ALTER TABLE purchase_items ADD CONSTRAINT purchase_items_amounts_valid CHECK (quantity > 0 AND returned_quantity >= 0 AND returned_quantity <= quantity AND unit_cost >= 0 AND discount >= 0 AND subtotal >= 0 AND tax_total >= 0 AND total >= 0)');
         DB::statement('ALTER TABLE purchase_return_items ADD CONSTRAINT purchase_return_items_amounts_valid CHECK (quantity > 0 AND unit_cost >= 0 AND total >= 0)');
         DB::statement('ALTER TABLE payables ADD CONSTRAINT payables_source_valid CHECK ((purchase_id IS NOT NULL)::int + (expense_id IS NOT NULL)::int = 1)');
         DB::statement('ALTER TABLE payables ADD CONSTRAINT payables_amounts_valid CHECK (amount > 0 AND paid_amount >= 0 AND credit_amount >= 0 AND balance >= 0 AND paid_amount + credit_amount + balance = amount)');
-        DB::statement("ALTER TABLE payables ADD CONSTRAINT payables_status_valid CHECK (status IN ('open', 'partial', 'paid', 'overdue', 'cancelled'))");
-        DB::statement("ALTER TABLE payments ADD CONSTRAINT payments_direction_valid CHECK (direction IN ('inbound', 'outbound'))");
         DB::statement('ALTER TABLE payment_allocations ADD CONSTRAINT payment_allocations_target_valid CHECK ((receivable_id IS NOT NULL)::int + (payable_id IS NOT NULL)::int = 1)');
         DB::statement('ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_entry_type_valid');
-        DB::statement("ALTER TABLE payments ADD CONSTRAINT payments_entry_type_valid CHECK (entry_type IN ('receipt', 'disbursement', 'reversal'))");
 
         foreach ([
             ['partner_roles', 'partner_roles_tenant_partner_fk', '(company_id, partner_id)', 'partners (company_id, id)', 'ON DELETE CASCADE'],

@@ -95,7 +95,16 @@ class InvoiceService
         }
 
         DB::transaction(function () use ($doc, $sequentialNumber) {
-            $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate((string) $doc->company_id);
+            $sequence = Sequence::query()
+                ->where('company_id', $doc->company_id)
+                ->where('document_type', 'invoice')
+                ->where('establishment', $doc->establishment ?: '001')
+                ->where('emission_point', $doc->emission_point ?: '001')
+                ->lockForUpdate()
+                ->first();
+            if (! $sequence) {
+                return;
+            }
             $currentNumber = (int) $sequence->current_number;
 
             if ($sequentialNumber > $currentNumber) {
@@ -163,6 +172,10 @@ class InvoiceService
 
         if ($sequence) {
             return $sequence;
+        }
+
+        if ($company->environment === 'prod') {
+            throw new RuntimeException('Configura el establecimiento, punto de emisión y último secuencial antes de emitir facturas en producción.');
         }
 
         return Sequence::query()->create([

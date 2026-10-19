@@ -36,11 +36,11 @@ class StorePartnerRequest extends FormRequest
     {
         return [
             'company_id' => ['required', 'uuid', Rule::in([(string) $this->user()?->company_id])],
-            'type' => ['sometimes', 'in:customer,supplier'],
-            'roles' => ['required', 'array', 'min:1', 'max:2'],
-            'roles.*' => ['required', 'distinct', 'in:customer,supplier'],
+            'type' => ['sometimes', Rule::in(config('allowed_values.partner_types'))],
+            'roles' => ['required', 'array', 'min:1', 'max:'.count(config('allowed_values.partner_types'))],
+            'roles.*' => ['required', 'distinct', Rule::in(config('allowed_values.partner_types'))],
             'name' => ['required', 'string', 'max:255'],
-            'identification_type' => ['required', 'in:ci,ruc,passport'],
+            'identification_type' => ['required', Rule::in(config('allowed_values.identification_types'))],
             'identification' => ['nullable', 'string', 'max:20'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],

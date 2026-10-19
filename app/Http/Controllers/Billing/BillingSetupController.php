@@ -24,6 +24,8 @@ use App\Models\Tax;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -42,9 +44,10 @@ class BillingSetupController extends Controller
             ], 201);
 
         } catch (Throwable $th) {
+            report($th);
+
             return response()->json([
                 'message' => 'No se pudo crear la compañía.',
-                'error' => $th->getMessage(),
                 'response' => Response::HTTP_INTERNAL_SERVER_ERROR,
             ], 500);
         }
@@ -132,7 +135,12 @@ class BillingSetupController extends Controller
 
     public function storeSequence(StoreSequenceRequest $request, CreateOrUpdateSequenceAction $action): JsonResponse
     {
-        $sequence = $action->execute($request->validated());
+        $data = $request->validated();
+        if (! Hash::check($data['admin_password'], $request->user()->password)) {
+            throw ValidationException::withMessages(['admin_password' => 'La contraseña de administrador no es correcta.']);
+        }
+        unset($data['admin_password']);
+        $sequence = $action->execute($data);
 
         return response()->json([
             'message' => 'Secuencia configurada.',
@@ -280,6 +288,7 @@ class BillingSetupController extends Controller
             'establishment' => $sequence->establishment,
             'emission_point' => $sequence->emission_point,
             'current_number' => (int) $sequence->current_number,
+            'active' => (bool) $sequence->active,
             'created_at' => optional($sequence->created_at)->toDateTimeString(),
             'updated_at' => optional($sequence->updated_at)->toDateTimeString(),
         ];

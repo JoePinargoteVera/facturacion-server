@@ -1,11 +1,9 @@
-@import 'tailwindcss';
-
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
-@source '../**/*.blade.php';
-@source '../**/*.js';
-
-@theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
-}
+/* La Selecta. Plain CSS; the web application owns the shared design system. */
+:root { font-family: 'Segoe UI', sans-serif; color: #203b33; background: #edf3f0; }
+* { box-sizing: border-box; }
+body { margin:0; min-height:100dvh; display:grid; place-items:center; padding:2rem; }
+main { max-width:42rem; padding:3rem; border-radius:1.25rem; background:#fff; }
+.brand { color:#1c6651; font-size:2.5rem; font-weight:750; letter-spacing:-.03em; }
+p { line-height:1.7; color:#586c63; }
+a { display:inline-flex; padding:.8rem 1.25rem; background:#1c6651; color:white; border-radius:.6rem; text-decoration:none; font-weight:600; }
+a:focus-visible { outline:3px solid #a5cfb9; outline-offset:4px; }

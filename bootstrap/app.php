@@ -6,7 +6,10 @@ use App\Http\Middleware\BindTenantContext;
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\EnsureAdminRole;
 use App\Http\Middleware\EnsureIdempotentRequest;
+use App\Http\Middleware\EnsureWebCookieOrigin;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\JwtMiddleware;
+use App\Http\Middleware\RestrictCustomerPortalToWeb;
 use App\Support\ApiResponse;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -30,6 +33,8 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(AssignRequestId::class);
+        $middleware->append(SecurityHeaders::class);
+        $middleware->append(EnsureWebCookieOrigin::class);
         $middleware->alias([
             'jwt' => JwtMiddleware::class,
             'tenant' => BindTenantContext::class,
@@ -37,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => EnsureAdminRole::class,
             'idempotency' => EnsureIdempotentRequest::class,
             'customer.portal' => AuthenticateCustomerPortal::class,
+            'web.portal' => RestrictCustomerPortalToWeb::class,
         ]);
         $middleware->prependToPriorityList(SubstituteBindings::class, JwtMiddleware::class);
         $middleware->appendToPriorityList(JwtMiddleware::class, BindTenantContext::class);

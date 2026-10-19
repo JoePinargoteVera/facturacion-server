@@ -15,6 +15,7 @@ use App\Models\PosRefund;
 use App\Models\PosSuspendedSale;
 use App\Models\Product;
 use App\Models\ProductPrice;
+use App\Models\Promotion;
 use App\Models\Receivable;
 use App\Models\Role;
 use App\Models\Sequence;
@@ -22,6 +23,7 @@ use App\Models\Tax;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\PaymentLedgerService;
+use App\Services\PromotionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
@@ -32,6 +34,160 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     Queue::fake();
+});
+
+it('genera códigos de caja únicos entre cajas existentes y solo elimina cajas sin actividad', function (): void {
+    $context = posCashContext();
+    $headers = posCashHeaders($context['user']);
+    $payload = ['name' => 'Caja temporal', 'active' => true, 'warehouse_id' => $context['warehouse']->id];
+
+    $this->withHeaders($headers)->postJson('/api/cash-registers', $payload)
+        ->assertCreated()->assertJsonPath('data.code', 'CAJ-001')->json('data.id');
+    $secondId = $this->withHeaders($headers)->postJson('/api/cash-registers', $payload)
+        ->assertCreated()->assertJsonPath('data.code', 'CAJ-002')->json('data.id');
+    $this->withHeaders($headers)->deleteJson("/api/cash-registers/{$secondId}")->assertOk();
+    $this->assertDatabaseMissing('cash_registers', ['id' => $secondId]);
+
+    $this->withHeaders($headers)->postJson('/api/cash-registers', $payload)
+        ->assertCreated()->assertJsonPath('data.code', 'CAJ-002');
+
+    openPosSession($this, $context, '0.00');
+    $this->withHeaders($headers)->deleteJson("/api/cash-registers/{$context['register']->id}")
+        ->assertConflict();
+    $this->assertDatabaseHas('cash_registers', ['id' => $context['register']->id]);
+});
+
+it('calcula el IVA de un servicio con precio editado incluido o adicional', function (bool $taxIncluded, string $enteredPrice): void {
+    $context = posCashContext();
+    $context['tax']->forceFill(['name' => 'IVA 15%', 'percentage' => 15, 'sri_code' => '4'])->save();
+    [$session, $headers] = openPosSession($this, $context, '0.00');
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload = posSalePayload($context, $session, [
+        ['payment_method_id' => $context['cash']->id, 'amount' => '115.00', 'received_amount' => '115.00'],
+    ], $enteredPrice);
+    $payload['items'][0]['tax_included'] = $taxIncluded;
+    $payload['is_final_consumer'] = false;
+    $payload['partner_id'] = $context['partner']->id;
+
+    $response = $this->withHeaders($headers)->postJson('/api/pos/sales', $payload)->assertAccepted();
+
+    expect((float) $response->json('data.document.total'))->toBe(115.0)
+        ->and((float) $response->json('data.document.items.0.source_unit_price'))->toBe((float) $enteredPrice)
+        ->and((float) $response->json('data.document.items.0.unit_price'))->toBe(100.0)
+        ->and((float) $response->json('data.document.items.0.tax_amount'))->toBe(15.0)
+        ->and((bool) $response->json('data.document.items.0.tax_included'))->toBe($taxIncluded);
+})->with([
+    'IVA incluido' => [true, '115.00'],
+    'IVA adicional' => [false, '100.00'],
+]);
+
+it('guarda el precio modificado en el cobro y en el comprobante', function (): void {
+    $context = posCashContext();
+    [$session, $headers] = openPosSession($this, $context, '0.00');
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+
+    $response = $this->withHeaders($headers)->postJson('/api/pos/sales', posSalePayload($context, $session, [
+        ['payment_method_id' => $context['cash']->id, 'amount' => '17.50', 'received_amount' => '17.50'],
+    ], '17.50'))->assertAccepted();
+
+    expect((float) $response->json('data.document.total'))->toBe(17.5)
+        ->and((float) $response->json('data.document.items.0.source_unit_price'))->toBe(17.5)
+        ->and((float) Payment::query()->value('amount'))->toBe(17.5);
+});
+
+it('permite elegir un IVA activo en POS cuando el producto no tiene impuesto configurado', function (): void {
+    $context = posCashContext();
+    $context['tax']->forceFill(['name' => 'IVA 15%', 'percentage' => 15, 'sri_code' => '4'])->save();
+    $context['product']->forceFill(['tax_id' => null])->save();
+    [$session, $headers] = openPosSession($this, $context, '0.00');
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $payload = posSalePayload($context, $session, [
+        ['payment_method_id' => $context['cash']->id, 'amount' => '11.50', 'received_amount' => '11.50'],
+    ]);
+
+    $this->withHeaders($headers)->postJson('/api/pos/sales', $payload)
+        ->assertAccepted()
+        ->assertJsonPath('data.document.items.0.tax_rate', 15)
+        ->assertJsonPath('data.document.items.0.tax_amount', 1.5);
+});
+
+it('permite al cajero ajustar servicios y rechaza cambios de precio en productos físicos', function (): void {
+    $context = posCashContext();
+    [$session, $headers] = openPosSession($this, $context, '0.00');
+    $sellerRole = Role::query()->create(['name' => 'Facturador', 'active' => true]);
+    $sellerRole->permissions()->sync(collect(['pos.use', 'pos.sell'])->map(
+        fn (string $name) => Permission::query()->firstOrCreate(['name' => $name], ['description' => $name, 'active' => true])->id
+    )->all());
+    $context['user']->roles()->sync([$sellerRole->id]);
+
+    $physical = Product::query()->forceCreate([
+        'company_id' => $context['company']->id, 'name' => 'Producto físico',
+        'sku' => 'FISICO-1', 'type' => 'product', 'tax_id' => $context['tax']->id,
+        'track_inventory' => true, 'active' => true,
+    ]);
+    ProductPrice::query()->create(['product_id' => $physical->id, 'price' => '10.000000', 'currency' => 'USD']);
+    $payments = [['payment_method_id' => $context['cash']->id, 'amount' => '17.50', 'received_amount' => '17.50']];
+    $physicalPayload = posSalePayload($context, $session, $payments, '17.50');
+    $physicalPayload['items'][0]['product_id'] = $physical->id;
+    $this->withHeaders($headers)->postJson('/api/pos/sales', $physicalPayload)->assertUnprocessable();
+
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $this->withHeaders($headers)
+        ->postJson('/api/pos/sales', posSalePayload($context, $session, $payments, '17.50'))
+        ->assertAccepted()
+        ->assertJsonPath('data.document.items.0.source_unit_price', 17.5);
+});
+
+it('solo aplica promociones vigentes cuando están activadas individualmente y en conjunto', function (): void {
+    $context = posCashContext();
+    $service = app(PromotionService::class);
+    $line = ['product_id' => $context['product']->id, 'quantity' => '3', 'unit_price' => '10.00', 'discount' => '0.00'];
+    $promotion = Promotion::query()->create([
+        'company_id' => $context['company']->id, 'name' => 'Lleva 3 paga 2', 'active' => true,
+        'scope' => 'product', 'product_id' => $context['product']->id, 'kind' => 'bundle', 'value' => 0,
+        'buy_quantity' => 2, 'get_quantity' => 3, 'starts_at' => now()->subHour(), 'ends_at' => now()->addDay(),
+    ]);
+    // La primera promoción activa funciona sin configurar un interruptor global.
+    expect((float) $service->apply($context['company']->id, [$line])['items'][0]['discount'])->toBe(10.0);
+    $this->withHeaders(posCashHeaders($context['user']))->getJson('/api/promotions/today')
+        ->assertOk()->assertJsonPath('enabled', true)->assertJsonPath('data.0.active_now', true);
+
+    $this->withHeaders(posCashHeaders($context['user']))->putJson('/api/promotions/enabled', ['enabled' => false])->assertOk();
+    expect($service->apply($context['company']->id, [$line])['applied'])->toBe([]);
+    $this->withHeaders(posCashHeaders($context['user']))->getJson('/api/promotions/today')
+        ->assertOk()->assertJsonPath('enabled', false)->assertJsonCount(0, 'data');
+
+    $this->withHeaders(posCashHeaders($context['user']))->putJson('/api/promotions/enabled', ['enabled' => true])->assertOk();
+    expect((float) $service->apply($context['company']->id, [$line])['items'][0]['discount'])->toBe(10.0);
+
+    $promotion->update(['active' => false]);
+    expect($service->apply($context['company']->id, [$line])['applied'])->toBe([]);
+    $promotion->update(['active' => true, 'ends_at' => now()->subMinute()]);
+    expect($service->apply($context['company']->id, [$line])['applied'])->toBe([]);
+});
+
+it('recalcula la promoción al cobrar y persiste el descuento en la factura', function (): void {
+    $context = posCashContext();
+    [$session, $headers] = openPosSession($this, $context, '0.00');
+    Promotion::query()->create([
+        'company_id' => $context['company']->id, 'name' => '20% POS', 'active' => true,
+        'scope' => 'product', 'product_id' => $context['product']->id, 'kind' => 'percent', 'value' => 20,
+        'starts_at' => now()->subHour(), 'ends_at' => now()->addHour(),
+    ]);
+    $this->withHeaders($headers)->putJson('/api/promotions/enabled', ['enabled' => true])->assertOk();
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+
+    $this->withHeaders($headers)->postJson('/api/pos/preview', [
+        'currency' => 'USD', 'partner_id' => null, 'items' => posSalePayload($context, $session, [])['items'],
+    ])->assertOk()->assertJsonPath('data.total', '8.00')->assertJsonPath('data.promotions.0.name', '20% POS');
+
+    $response = $this->withHeaders($headers)->postJson('/api/pos/sales', posSalePayload($context, $session, [
+        ['payment_method_id' => $context['cash']->id, 'amount' => '8.00', 'received_amount' => '8.00'],
+    ]))->assertAccepted();
+
+    expect((float) $response->json('data.document.total'))->toBe(8.0)
+        ->and((float) $response->json('data.document.items.0.source_discount'))->toBe(2.0)
+        ->and((float) Payment::query()->value('amount'))->toBe(8.0);
 });
 
 it('mantiene turnos simultaneos en cajas distintas y cada cajero ve su propio turno', function (): void {
@@ -70,7 +226,9 @@ it('expone la configuración de crédito de la empresa en el setup del POS', fun
     $this->withHeaders(posCashHeaders($context['user']))
         ->getJson('/api/pos/setup')
         ->assertOk()
-        ->assertJsonPath('data.allow_credit_sales', true);
+        ->assertJsonPath('data.allow_credit_sales', true)
+        ->assertJsonPath('data.taxes.0.id', $context['tax']->id)
+        ->assertJsonPath('data.taxes.0.percentage', '0.00');
 });
 
 it('abre una caja con fondo inicial e impide doble apertura', function (): void {

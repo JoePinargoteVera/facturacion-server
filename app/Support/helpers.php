@@ -1,6 +1,6 @@
 <?php
 
-namespace App\support;
+namespace App\Support;
 
 if (! function_exists('companyId')) {
 

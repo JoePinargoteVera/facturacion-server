@@ -24,7 +24,7 @@ final class AgingReportRequest extends FormRequest
                 'nullable', 'uuid',
                 Rule::exists('partners', 'id')->where('company_id', $companyId),
             ],
-            'status' => ['nullable', Rule::in(['open', 'partial', 'paid', 'overdue', 'cancelled'])],
+            'status' => ['nullable', Rule::in(config('allowed_values.receivable_statuses'))],
         ];
     }
 }

@@ -8,7 +8,7 @@ use App\Http\Requests\Company\StoreCompanyRequest;
 use App\Http\Requests\Company\UpdateCompanyRequest;
 use App\Models\Company;
 use App\Support\ApiResponse;
-use App\support\SerializedData;
+use App\Support\SerializedData;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 

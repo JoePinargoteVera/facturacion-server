@@ -26,11 +26,20 @@ class XmlSigner
             throw new RuntimeException('No se ha configurado services.xml_signer.url.');
         }
 
+        if (app()->isProduction() && parse_url($baseUrl, PHP_URL_SCHEME) !== 'https') {
+            throw new RuntimeException('El microservicio de firma debe usar HTTPS en produccion.');
+        }
+
+        if (app()->isProduction() && ! extension_loaded('curl')) {
+            throw new RuntimeException('La extension PHP cURL es obligatoria en produccion para exigir TLS 1.2 o superior al firmador.');
+        }
+
         $timeout = (int) config('services.xml_signer.timeout', 20);
         $connectTimeout = (int) config('services.xml_signer.connect_timeout', 5);
         $retries = max(0, (int) config('services.xml_signer.retries', 2));
         $retrySleepMs = max(0, (int) config('services.xml_signer.retry_sleep_ms', 300));
         $token = trim((string) config('services.xml_signer.token', ''));
+        $caCertificate = trim((string) config('services.xml_signer.ca_certificate', ''));
 
         if ($token === '') {
             throw new RuntimeException('XML_SIGNER_TOKEN es obligatorio para invocar el microservicio de firma.');
@@ -51,6 +60,17 @@ class XmlSigner
                 ->timeout($timeout)
                 ->connectTimeout($connectTimeout)
                 ->retry($retries, $retrySleepMs);
+
+            if (parse_url($baseUrl, PHP_URL_SCHEME) === 'https' && extension_loaded('curl')) {
+                $request = $request->withOptions([
+                    'verify' => $caCertificate !== '' ? $caCertificate : true,
+                    'curl' => [
+                        CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_2,
+                        CURLOPT_SSL_VERIFYPEER => true,
+                        CURLOPT_SSL_VERIFYHOST => 2,
+                    ],
+                ]);
+            }
 
             $request = $request->withToken($token);
             $response = $request->post('/api/sign', $payload);

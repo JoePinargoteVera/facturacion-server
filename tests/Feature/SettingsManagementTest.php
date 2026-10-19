@@ -81,11 +81,11 @@ it('allows an administrator to edit its company and manage inactive taxes', func
     expect(PaymentTerm::withoutGlobalScopes()->findOrFail($paymentTermId)->active)->toBeFalse();
 
     $warehouse = $this->withHeaders($headers)->postJson('/api/warehouses', [
-        'name' => 'Bodega principal',
+        'name' => 'Bodega secundaria',
         'location' => 'Planta baja',
         'active' => true,
     ])->assertCreated()
-        ->assertJsonPath('data.name', 'Bodega principal')
+        ->assertJsonPath('data.name', 'Bodega secundaria')
         ->assertJsonPath('data.location', 'Planta baja')
         ->assertJsonPath('data.active', true);
 
@@ -95,10 +95,10 @@ it('allows an administrator to edit its company and manage inactive taxes', func
     ])->assertOk()
         ->assertJsonPath('data.active', false);
 
-    $this->withHeaders($headers)->getJson('/api/warehouses')->assertOk()->assertJsonCount(0, 'data');
+    $this->withHeaders($headers)->getJson('/api/warehouses')->assertOk()->assertJsonCount(1, 'data');
     $this->withHeaders($headers)->getJson('/api/warehouses?include_inactive=1')->assertOk()
-        ->assertJsonCount(1, 'data')
-        ->assertJsonPath('data.0.id', $warehouseId);
+        ->assertJsonCount(2, 'data')
+        ->assertJsonFragment(['id' => $warehouseId, 'active' => false]);
 
     expect(Warehouse::withoutGlobalScopes()->findOrFail($warehouseId)->location)->toBe('Planta baja');
 });
