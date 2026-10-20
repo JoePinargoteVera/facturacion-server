@@ -26,11 +26,18 @@ class XmlSigner
             throw new RuntimeException('No se ha configurado services.xml_signer.url.');
         }
 
-        if (app()->isProduction() && parse_url($baseUrl, PHP_URL_SCHEME) !== 'https') {
-            throw new RuntimeException('El microservicio de firma debe usar HTTPS en produccion.');
+        $scheme = strtolower((string) parse_url($baseUrl, PHP_URL_SCHEME));
+        $host = strtolower((string) parse_url($baseUrl, PHP_URL_HOST));
+        $usesRailwayPrivateHttp = $scheme === 'http'
+            && str_ends_with($host, '.railway.internal');
+
+        if (app()->isProduction() && $scheme !== 'https' && ! $usesRailwayPrivateHttp) {
+            throw new RuntimeException(
+                'El microservicio de firma debe usar HTTPS en produccion, excepto HTTP dentro de *.railway.internal.'
+            );
         }
 
-        if (app()->isProduction() && ! extension_loaded('curl')) {
+        if (app()->isProduction() && $scheme === 'https' && ! extension_loaded('curl')) {
             throw new RuntimeException('La extension PHP cURL es obligatoria en produccion para exigir TLS 1.2 o superior al firmador.');
         }
 

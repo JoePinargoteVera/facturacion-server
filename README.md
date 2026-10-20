@@ -39,7 +39,7 @@ Configura estas variables en `.env`:
 - `SRI_AUTHORIZATION_ATTEMPTS` (default `5`)
 - `SRI_AUTHORIZATION_WAIT_MS` (default `1500`)
 - `SRI_SOAP_CONNECTION_TIMEOUT` (default `15`)
-- `XML_SIGNER_URL` (HTTPS obligatorio en producción; `http://localhost:8081` solo para pruebas locales)
+- `XML_SIGNER_URL` (HTTPS en producción, excepto conexiones privadas HTTP a `*.railway.internal`; `http://localhost:8081` solo para pruebas locales)
 - `XML_SIGNER_CA_CERTIFICATE` (CA PEM opcional para un firmador HTTPS privado)
 - `XML_SIGNER_TIMEOUT` (default `90`; deja tiempo para el arranque de un firmador alojado)
 - `XML_SIGNER_CONNECT_TIMEOUT` (default `5`)

@@ -35,7 +35,7 @@ Electron en desarrollo conecta a PHP en `127.0.0.1` por HTTP. La aplicación emp
 
 Define `OPENSSL_CONF` antes de iniciar PHP-FPM y los workers, apuntando a `config/openssl.cnf`; limita a TLS 1.2 o superior las conexiones TLS de OpenSSL.
 
-- `XML_SIGNER_URL` y ambos `SRI_WSDL_*` deben usar HTTPS. La API verifica los certificados y restringe SOAP a TLS 1.2 o TLS 1.3.
+- `XML_SIGNER_URL` debe usar HTTPS en producción, excepto cuando conecta por HTTP a un hostname privado `*.railway.internal` de Railway. Railway transporta el tráfico entre servicios por su red privada cifrada con WireGuard. Los `SRI_WSDL_*` deben usar HTTPS; la API verifica los certificados y restringe SOAP a TLS 1.2 o TLS 1.3.
 - Si PostgreSQL es remoto, usa `DB_SSLMODE=verify-full` y configura su CA con `DB_SSLROOTCERT`.
 - Para SMTP usa STARTTLS (`MAIL_SCHEME=smtp`) o TLS implícito (`MAIL_SCHEME=smtps`) y `MAIL_REQUIRE_TLS=true`.
 
