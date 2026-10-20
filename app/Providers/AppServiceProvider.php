@@ -10,6 +10,8 @@ use App\Services\Storage\LocalObjectStorage;
 use App\Services\Storage\RailwayDigitalCertificateStorage;
 use App\Services\Storage\RailwayObjectStorage;
 use App\Tenancy\TenantContext;
+use App\Mail\Transports\GmailApiTransport;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Events\CommandStarting;
@@ -36,12 +38,12 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(\App\Contracts\CompanyCatalogStore::class, \App\Repositories\EloquentCompanyCatalogStore::class);
         $this->app->singleton(TenantContext::class);
         $this->app->scoped(PromotionService::class);
-        $this->app->singleton(ObjectStorage::class, fn () => match (config('object_storage.driver')) {
+        $this->app->singleton(ObjectStorage::class, fn() => match (config('object_storage.driver')) {
             'railway' => new RailwayObjectStorage,
             'local' => new LocalObjectStorage,
             default => throw new RuntimeException('OBJECT_STORAGE_DRIVER debe ser railway o local.'),
         });
-        $this->app->singleton(DigitalCertificateStorage::class, fn () => match (config('object_storage.driver')) {
+        $this->app->singleton(DigitalCertificateStorage::class, fn() => match (config('object_storage.driver')) {
             'railway' => new RailwayDigitalCertificateStorage,
             'local' => new LocalDigitalCertificateStorage,
             default => throw new RuntimeException('OBJECT_STORAGE_DRIVER debe ser railway o local.'),
@@ -53,6 +55,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Mail::extend('gmail_api', function (array $config = []) {
+            return new GmailApiTransport();
+        });
         $postgresSslMode = (string) config('database.connections.pgsql.sslmode');
         $databaseUrl = config('database.connections.pgsql.url');
         if (is_string($databaseUrl) && $databaseUrl !== '') {
@@ -61,22 +66,28 @@ class AppServiceProvider extends ServiceProvider
             $postgresSslMode = (string) ($databaseQuery['sslmode'] ?? $postgresSslMode);
         }
 
-        if ($this->app->isProduction()
+        if (
+            $this->app->isProduction()
             && config('database.default') === 'pgsql'
-            && strtolower($postgresSslMode) !== 'verify-full') {
+            && strtolower($postgresSslMode) !== 'verify-full'
+        ) {
             throw new RuntimeException('La conexión PostgreSQL de producción debe usar DB_SSLMODE=verify-full.');
         }
 
-        if ($this->app->isProduction()
+        if (
+            $this->app->isProduction()
             && (parse_url((string) config('app.url'), PHP_URL_SCHEME) !== 'https'
-                || parse_url((string) config('app.frontend_url'), PHP_URL_SCHEME) !== 'https')) {
+                || parse_url((string) config('app.frontend_url'), PHP_URL_SCHEME) !== 'https')
+        ) {
             throw new RuntimeException('APP_URL y FRONTEND_URL deben usar HTTPS en produccion.');
         }
 
         if ($this->app->isProduction() && config('mail.default') === 'smtp') {
             $smtp = (array) config('mail.mailers.smtp', []);
-            if (! in_array($smtp['scheme'] ?? null, ['smtp', 'smtps'], true)
-                || ! ($smtp['require_tls'] ?? false)) {
+            if (
+                ! in_array($smtp['scheme'] ?? null, ['smtp', 'smtps'], true)
+                || ! ($smtp['require_tls'] ?? false)
+            ) {
                 throw new RuntimeException('SMTP de produccion debe usar MAIL_SCHEME=smtp o smtps y MAIL_REQUIRE_TLS=true.');
             }
         }
@@ -87,8 +98,10 @@ class AppServiceProvider extends ServiceProvider
             }
 
             $connection = $event->input->getParameterOption('--database') ?: config('database.default');
-            if (config("database.connections.{$connection}.driver") !== 'sqlite'
-                || config("database.connections.{$connection}.database") !== ':memory:') {
+            if (
+                config("database.connections.{$connection}.driver") !== 'sqlite'
+                || config("database.connections.{$connection}.database") !== ':memory:'
+            ) {
                 throw new RuntimeException('Comando destructivo bloqueado: solo se permite sobre SQLite en memoria.');
             }
         });
@@ -96,8 +109,8 @@ class AppServiceProvider extends ServiceProvider
         ResetPassword::createUrlUsing(function (object $notifiable, string $token): string {
             $baseUrl = rtrim((string) config('app.frontend_url'), '/');
 
-            return $baseUrl.'/reset-password?token='.urlencode($token)
-                .'&email='.urlencode((string) $notifiable->getEmailForPasswordReset());
+            return $baseUrl . '/reset-password?token=' . urlencode($token)
+                . '&email=' . urlencode((string) $notifiable->getEmailForPasswordReset());
         });
 
         Model::creating(function ($model): void {
@@ -110,13 +123,13 @@ class AppServiceProvider extends ServiceProvider
             $email = Str::lower((string) $request->input('email'));
 
             return [
-                Limit::perMinute(20)->by('login-ip:'.$request->ip()),
-                Limit::perMinute(5)->by('login-account:'.$email.'|'.$request->ip()),
+                Limit::perMinute(20)->by('login-ip:' . $request->ip()),
+                Limit::perMinute(5)->by('login-account:' . $email . '|' . $request->ip()),
             ];
         });
 
-        RateLimiter::for('refresh', fn (Request $request): Limit => Limit::perMinute(10)
-            ->by('refresh:'.$request->ip()));
+        RateLimiter::for('refresh', fn(Request $request): Limit => Limit::perMinute(10)
+            ->by('refresh:' . $request->ip()));
 
         $slowQueryThreshold = (int) config('operations.slow_query_ms', 750);
         if ($slowQueryThreshold > 0) {

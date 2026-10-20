@@ -49,6 +49,10 @@ return [
             'require_tls' => env('MAIL_REQUIRE_TLS', env('APP_ENV') === 'production'),
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
+        
+        'gmail_api' => [
+            'transport' => 'gmail_api',
+        ],
 
         'ses' => [
             'transport' => 'ses',
