@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Http\Resources\ReceivableResource;
+use App\Models\Document;
 use App\Models\Partner;
 use App\Models\Payment;
 use App\Models\Receivable;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 
 final readonly class AgingReportService
@@ -65,16 +67,30 @@ final readonly class AgingReportService
             ->filter(fn (array $credit): bool => $credit['available_amount'] > 0)
             ->values();
 
+        $creditNotes = Document::query()->where('company_id', $companyId)->where('type', 'credit_note')
+            ->where('status', 'authorized')->whereNotNull('credit_applied_at')
+            ->when($partnerId, fn ($query) => $query->where('partner_id', $partnerId))
+            ->with(['partner:id,name', 'creditSettlements'])->get()->map(function (Document $note): array {
+                $available = BigDecimal::of((string) $note->total);
+                foreach ($note->creditSettlements as $settlement) {
+                    $available = $available->minus((string) $settlement->amount);
+                }
+
+                return ['id' => $note->id, 'number' => $note->number, 'partner_name' => $note->partner?->name,
+                    'currency' => $note->currency, 'available_amount' => (float) (string) $available];
+            })->filter(fn (array $row) => $row['available_amount'] > 0)->values();
+
         return [
             'as_of' => $asOf->toDateString(),
             'currency' => 'USD',
             'totals' => [
                 ...array_map(fn (float $amount): float => round($amount, 2), $buckets),
                 'outstanding' => round(array_sum($buckets), 2),
-                'unapplied_credits' => round((float) $credits->sum('available_amount'), 2),
+                'unapplied_credits' => round((float) $credits->sum('available_amount') + (float) $creditNotes->sum('available_amount'), 2),
             ],
             'receivables' => ReceivableResource::collection($receivables)->resolve(),
             'credits' => $credits,
+            'credit_notes' => $creditNotes,
             'customers' => Partner::query()
                 ->where('company_id', $companyId)
                 ->where('active', true)

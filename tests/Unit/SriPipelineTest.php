@@ -8,9 +8,12 @@ use App\Models\Company;
 use App\Models\Document;
 use App\Models\SriProcess;
 use App\Services\CompanyCertificateService;
+use App\Services\CreditNoteSettlementService;
+use App\Services\CreditNoteXmlValidator;
 use App\Services\InvoiceDeliveryService;
 use App\Services\InvoiceService;
 use App\Services\InvoiceSnapshotService;
+use App\Services\SriEndpointResolver;
 use App\Services\SriService;
 use App\Services\XmlSigner;
 use App\Tenancy\TenantContext;
@@ -120,6 +123,22 @@ it('ignora un job duplicado cuando el outbox ya es terminal', function (): void 
         ->and($process->fresh()->state)->toBe(SriPipelineState::Authorized);
 });
 
+it('consulta autorización cuando una recepción repetida informa clave ya registrada', function (): void {
+    [$document, $process] = sriPipelineDocument();
+    $service = partialSriService();
+    $service->shouldReceive('generateXml')->once()->andReturn('<factura/>');
+    $service->shouldReceive('signXml')->once()->andReturn('<factura-firmada/>');
+    $service->shouldReceive('send')->once()->andReturn(['estado' => 'DEVUELTA', 'comprobantes' => [
+        'comprobante' => ['mensajes' => ['mensaje' => ['identificador' => '43', 'mensaje' => 'CLAVE ACCESO REGISTRADA']]],
+    ]]);
+    $service->shouldReceive('authorize')->once()->andReturn(['autorizaciones' => ['autorizacion' => [
+        'estado' => 'AUTORIZADO', 'numeroAutorizacion' => $document->access_key, 'fechaAutorizacion' => now()->toISOString(),
+    ]]]);
+    $service->process($document, $process);
+    expect($document->fresh()->status)->toBe('authorized')
+        ->and($process->fresh()->state)->toBe(SriPipelineState::Authorized);
+});
+
 function partialSriService(): SriService
 {
     return Mockery::mock(SriService::class, [
@@ -130,6 +149,9 @@ function partialSriService(): SriService
         app(InvoiceSnapshotService::class),
         app(FinalConsumerInvoicePolicy::class),
         app(InvoiceDeliveryService::class),
+        app(CreditNoteSettlementService::class),
+        app(CreditNoteXmlValidator::class),
+        app(SriEndpointResolver::class),
     ])->makePartial();
 }
 

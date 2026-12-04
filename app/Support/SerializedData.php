@@ -257,6 +257,7 @@ class SerializedData
             'due_date' => optional($document->due_date)->toDateString(),
             'payment_schedule' => $document->payment_schedule,
             'paid_amount' => (float) ($document->paid_amount ?? 0),
+            'credited_amount' => (float) ($document->credited_amount ?? 0),
             'balance' => (float) ($document->balance ?? $document->total),
             'payment_status' => $document->payment_status ?? 'unpaid',
             'cash_register_id' => $document->cash_register_id,
@@ -357,6 +358,7 @@ class SerializedData
                     'due_date' => optional($receivable->due_date)->toDateString(),
                     'amount' => (float) $receivable->amount,
                     'paid_amount' => (float) $receivable->paid_amount,
+                    'credited_amount' => (float) ($receivable->credited_amount ?? 0),
                     'balance' => (float) $receivable->balance,
                     'status' => $receivable->status,
                 ])->values()->all()

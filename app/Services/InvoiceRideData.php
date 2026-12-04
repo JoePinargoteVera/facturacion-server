@@ -65,7 +65,7 @@ final readonly class InvoiceRideData
         $totalWithoutTaxes = $this->value($xpath, $this->path('infoFactura', 'totalSinImpuestos')) ?: (string) $source->subtotal;
         $discount = $this->value($xpath, $this->path('infoFactura', 'totalDescuento')) ?: (string) ($source->discount_total ?? 0);
         $tip = $this->value($xpath, $this->path('infoFactura', 'propina')) ?: '0.00';
-        $total = $this->value($xpath, $this->path('infoFactura', 'importeTotal')) ?: (string) $source->total;
+        $total = $this->value($xpath, $this->path('infoFactura', $source->type === 'credit_note' ? 'valorModificacion' : 'importeTotal')) ?: (string) $source->total;
 
         return [
             'issuer' => [
@@ -79,6 +79,11 @@ final readonly class InvoiceRideData
                 'accounting_required' => $this->value($xpath, $this->path('infoFactura', 'obligadoContabilidad')) ?: (string) config('services.sri.obligado_contabilidad', 'NO'),
             ],
             'document' => [
+                'type' => $source->type,
+                'label' => $source->type === 'credit_note' ? 'NOTA DE CRÉDITO' : 'FACTURA',
+                'modified_number' => $this->value($xpath, $this->path('infoFactura', 'numDocModificado')) ?: data_get($source->credit_note_reference, 'number'),
+                'modified_issue_date' => $this->value($xpath, $this->path('infoFactura', 'fechaEmisionDocSustento')) ?: data_get($source->credit_note_reference, 'issue_date'),
+                'reason' => $this->value($xpath, $this->path('infoFactura', 'motivo')) ?: $source->credit_note_reason,
                 'number' => sprintf('%s-%s-%s', $establishment, $emissionPoint, $sequential),
                 'authorization_number' => $authorizationNumber,
                 'authorization_date' => $this->dateTime($authorizationDate, $source->sri_authorization_date),
@@ -142,9 +147,13 @@ final readonly class InvoiceRideData
 
     private function path(string $section, string $field): string
     {
+        $sectionPath = $section === 'infoFactura'
+            ? "local-name()='infoFactura' or local-name()='infoNotaCredito'"
+            : "local-name()='{$section}'";
+
         return sprintf(
-            "/*[local-name()='factura']/*[local-name()='%s']/*[local-name()='%s']",
-            $section,
+            "/*[local-name()='factura' or local-name()='notaCredito']/*[%s]/*[local-name()='%s']",
+            $sectionPath,
             $field,
         );
     }
@@ -178,7 +187,7 @@ final readonly class InvoiceRideData
         }
 
         $details = [];
-        $nodes = $xpath->query("/*[local-name()='factura']/*[local-name()='detalles']/*[local-name()='detalle']");
+        $nodes = $xpath->query("/*[local-name()='factura' or local-name()='notaCredito']/*[local-name()='detalles']/*[local-name()='detalle']");
 
         foreach ($nodes as $node) {
             $additionalDetails = [];
@@ -196,7 +205,7 @@ final readonly class InvoiceRideData
             $details[] = [
                 'main_code' => $this->value($xpath, "./*[local-name()='codigoPrincipal']", $node)
                     ?: $this->value($xpath, "./*[local-name()='codigoInterno']", $node),
-                'auxiliary_code' => $this->value($xpath, "./*[local-name()='codigoAuxiliar']", $node),
+                'auxiliary_code' => $this->value($xpath, "./*[local-name()='codigoAuxiliar' or local-name()='codigoAdicional']", $node),
                 'description' => $this->value($xpath, "./*[local-name()='descripcion']", $node),
                 'additional_details' => $additionalDetails,
                 'quantity' => $this->value($xpath, "./*[local-name()='cantidad']", $node),
@@ -218,7 +227,7 @@ final readonly class InvoiceRideData
         }
 
         $information = [];
-        $nodes = $xpath->query("/*[local-name()='factura']/*[local-name()='infoAdicional']/*[local-name()='campoAdicional']");
+        $nodes = $xpath->query("/*[local-name()='factura' or local-name()='notaCredito']/*[local-name()='infoAdicional']/*[local-name()='campoAdicional']");
 
         foreach ($nodes as $node) {
             if ($node instanceof DOMElement) {
@@ -269,7 +278,7 @@ final readonly class InvoiceRideData
         }
 
         $totals = [];
-        $nodes = $xpath->query("/*[local-name()='factura']/*[local-name()='infoFactura']/*[local-name()='totalConImpuestos']/*[local-name()='totalImpuesto']");
+        $nodes = $xpath->query("/*[local-name()='factura' or local-name()='notaCredito']/*[local-name()='infoFactura' or local-name()='infoNotaCredito']/*[local-name()='totalConImpuestos']/*[local-name()='totalImpuesto']");
 
         foreach ($nodes as $node) {
             $code = $this->value($xpath, "./*[local-name()='codigo']", $node);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
+use App\Domain\Billing\DocumentStateException;
 use App\Domain\Billing\DocumentStateMachine;
 use App\Domain\Billing\DocumentStatus;
 use App\Domain\Billing\FinalConsumerInvoicePolicy;
@@ -27,6 +28,9 @@ final readonly class CancelInvoiceAction
             $locked = Document::query()->whereKey($document->getKey())->lockForUpdate()->firstOrFail();
             $previousStatus = $this->stateMachine->statusOf($locked);
             $this->finalConsumerPolicy->assertCancellable($locked);
+            if ($locked->type !== 'invoice' || $locked->creditNotes()->where('status', '!=', 'cancelled')->exists()) {
+                throw new DocumentStateException('La factura tiene notas de crédito vinculadas y no puede anularse por este flujo.');
+            }
 
             if ($locked->receivables()->exists()) {
                 $this->receivableService->cancelForDocument($locked);

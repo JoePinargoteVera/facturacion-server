@@ -27,6 +27,7 @@ final class Receivable extends Model
         'amount' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'balance' => 'decimal:2',
+        'credited_amount' => 'decimal:2',
     ];
 
     public function document(): BelongsTo
@@ -42,6 +43,11 @@ final class Receivable extends Model
     public function allocations(): HasMany
     {
         return $this->hasMany(PaymentAllocation::class);
+    }
+
+    public function creditSettlements(): HasMany
+    {
+        return $this->hasMany(CreditNoteSettlement::class);
     }
 
     public function tenantCompanyIdForCreation(): ?string

@@ -111,7 +111,7 @@
             </div>
         </td>
         <td class="document-column">
-            <div class="document-heading">FACTURA <span class="number">No. {{ $voucher['number'] }}</span><div class="clear"></div></div>
+            <div class="document-heading">{{ $voucher['label'] ?? 'FACTURA' }} <span class="number">No. {{ $voucher['number'] }}</span><div class="clear"></div></div>
             <div class="authorization-box">
                 <div class="authorization-label">Número de autorización</div>
                 <div class="authorization-value">{{ $voucher['authorization_number'] ?: $dash }}</div>
@@ -148,6 +148,11 @@
     @endif
 </table>
 
+@if(($voucher['type'] ?? 'invoice') === 'credit_note')
+<div class="section-title">Comprobante modificado</div>
+<p>Factura: <strong>{{ $voucher['modified_number'] }}</strong> · Fecha: {{ $voucher['modified_issue_date'] }}</p>
+<p>Motivo: {{ $voucher['reason'] }}</p>
+@endif
 <div class="section-title">Detalle</div>
 <table class="details">
     <thead>
@@ -197,6 +202,7 @@
                 </div>
             @endif
 
+            @if(($voucher['type'] ?? 'invoice') !== 'credit_note')
             <div class="block">
                 {{-- <div class="block-title">Formas de pago</div> --}}
                 <table class="payment">
@@ -214,6 +220,7 @@
                     </tbody>
                 </table>
             </div>
+            @endif
         </td>
         <td class="bottom-right">
             <table class="totals">

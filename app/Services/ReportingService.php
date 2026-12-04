@@ -582,10 +582,13 @@ final readonly class ReportingService
                 ->where('status', 'authorized')
                 ->whereDate('issue_date', '<=', $asOf->toDateString()))
             ->when($filters['customer_id'] ?? null, fn (Builder $query, string $id) => $query->where('partner_id', $id))
-            ->with(['partner:id,name', 'document:id,company_id,number,issue_date,currency', 'allocations.payment'])
+            ->with(['partner:id,name', 'document:id,company_id,number,issue_date,currency', 'allocations.payment', 'creditSettlements'])
             ->get();
         foreach ($receivables as $receivable) {
-            $balance = $this->balanceAt($receivable->amount, $this->zero(), $receivable->allocations, $end);
+            $creditedAtEnd = $receivable->creditSettlements
+                ->filter(fn ($row) => $row->processed_at->lessThanOrEqualTo($end))
+                ->reduce(fn (BigDecimal $total, $row) => $total->plus((string) $row->amount), $this->zero());
+            $balance = $this->balanceAt($receivable->amount, $creditedAtEnd, $receivable->allocations, $end);
             if (! $balance->isPositive()) {
                 continue;
             }

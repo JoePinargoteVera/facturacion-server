@@ -28,6 +28,7 @@ final class InvoiceSnapshotService
                 'id', 'company_id', 'partner_id', 'payment_method_id', 'sale_condition', 'payment_term_id', 'is_final_consumer', 'type', 'number', 'access_key', 'establishment',
                 'emission_point', 'issue_date', 'due_date', 'payment_terms_days', 'payment_schedule',
                 'discount_total', 'subtotal', 'tax_total', 'total', 'currency',
+                'original_document_id', 'credit_note_kind', 'credit_note_reason', 'credit_note_reference',
             ]),
             'company' => $document->company ? $this->only($document->company, [
                 'id', 'name', 'trade_name', 'ruc', 'email', 'phone', 'address', 'environment',

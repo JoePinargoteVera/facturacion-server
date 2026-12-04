@@ -66,15 +66,17 @@ final class ReceivableService
         }
 
         $amount = $this->money($receivable->amount);
-        if ($applied->isNegative() || $applied->isGreaterThan($amount)) {
+        $credited = $this->money($receivable->creditSettlements()->where('kind', 'receivable')->sum('amount'));
+        if ($applied->isNegative() || $applied->plus($credited)->isGreaterThan($amount)) {
             throw new RuntimeException('Las aplicaciones dejan un saldo de cartera inconsistente.');
         }
 
-        $balance = $amount->minus($applied)->toScale(2, RoundingMode::HalfUp);
+        $balance = $amount->minus($applied)->minus($credited)->toScale(2, RoundingMode::HalfUp);
         $receivable->forceFill([
             'paid_amount' => (string) $applied,
+            'credited_amount' => (string) $credited,
             'balance' => (string) $balance,
-            'status' => $this->statusFor((string) $applied, (string) $balance, $receivable->due_date, $asOf),
+            'status' => $this->statusFor((string) $applied->plus($credited), (string) $balance, $receivable->due_date, $asOf),
         ])->save();
 
         $this->syncDocument($receivable->document()->lockForUpdate()->firstOrFail(), $asOf);
@@ -93,7 +95,7 @@ final class ReceivableService
             $document->status === 'cancelled' => 'cancelled',
             $balance->isZero() => 'paid',
             $receivables->contains('status', 'overdue') => 'overdue',
-            $paid->isPositive() => 'partial',
+            $paid->isPositive() || $receivables->sum('credited_amount') > 0 => 'partial',
             default => 'unpaid',
         };
 
@@ -118,7 +120,7 @@ final class ReceivableService
                 ->each(function (Receivable $receivable) use ($date): void {
                     $receivable->forceFill([
                         'status' => $this->statusFor(
-                            (string) $receivable->paid_amount,
+                            (string) $this->money($receivable->paid_amount)->plus($receivable->credited_amount),
                             (string) $receivable->balance,
                             $receivable->due_date,
                             $date,

@@ -63,10 +63,10 @@ class InvoiceService
         return $doc->refresh();
     }
 
-    public function reserveInvoiceNumberData(string $companyId): array
+    public function reserveInvoiceNumberData(string $companyId, string $documentType = 'invoice'): array
     {
-        return DB::transaction(function () use ($companyId): array {
-            $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate($companyId);
+        return DB::transaction(function () use ($companyId, $documentType): array {
+            $sequence = $this->resolveOrCreateInvoiceSequenceForUpdate($companyId, $documentType);
             $nextNumber = (int) $sequence->current_number + 1;
 
             if ($nextNumber > 999999999) {
@@ -140,19 +140,23 @@ class InvoiceService
         $emissionType = '1';
 
         $base = $issueDate->format('dmY')
-            .'01'
-            .$ruc
-            .$environmentCode
-            .$establishment
-            .$emissionPoint
-            .$sequential
-            .$numericCode
-            .$emissionType;
+            .match ($doc->type) {
+                'invoice' => '01',
+                'credit_note' => '04',
+                default => throw new RuntimeException('Tipo de comprobante no soportado para clave de acceso.'),
+            }
+        .$ruc
+        .$environmentCode
+        .$establishment
+        .$emissionPoint
+        .$sequential
+        .$numericCode
+        .$emissionType;
 
         return $base.$this->modulo11($base);
     }
 
-    private function resolveOrCreateInvoiceSequenceForUpdate(string $companyId): Sequence
+    private function resolveOrCreateInvoiceSequenceForUpdate(string $companyId, string $documentType = 'invoice'): Sequence
     {
         $company = Company::query()
             ->whereKey($companyId)
@@ -165,7 +169,7 @@ class InvoiceService
 
         $sequence = Sequence::query()
             ->where('company_id', $companyId)
-            ->where('document_type', 'invoice')
+            ->where('document_type', $documentType)
             ->where('active', true)
             ->lockForUpdate()
             ->first();
@@ -175,13 +179,16 @@ class InvoiceService
         }
 
         if ($company->environment === 'prod') {
+            if ($documentType === 'credit_note') {
+                throw new RuntimeException('Configura una secuencia activa de notas de crédito antes de emitir en producción.');
+            }
             throw new RuntimeException('Configura el establecimiento, punto de emisión y último secuencial antes de emitir facturas en producción.');
         }
 
         return Sequence::query()->create([
             'id' => (string) Str::uuid(),
             'company_id' => $companyId,
-            'document_type' => 'invoice',
+            'document_type' => $documentType,
             'establishment' => '001',
             'emission_point' => '001',
             'active' => true,

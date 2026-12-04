@@ -6,6 +6,7 @@ use App\Models\CashSession;
 use App\Models\Company;
 use App\Models\Document;
 use App\Models\DocumentPrintEvent;
+use App\Models\Inventory;
 use App\Models\Partner;
 use App\Models\Payment;
 use App\Models\PaymentMethod;
@@ -22,6 +23,8 @@ use App\Models\Sequence;
 use App\Models\Tax;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\CashSessionService;
+use App\Services\CreditNoteSettlementService;
 use App\Services\PaymentLedgerService;
 use App\Services\PromotionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -563,7 +566,7 @@ it('reembolsa parcialmente sin alterar la venta original ni duplicar el reintent
     $first = $this->withHeaders($headers)->postJson("/api/pos/sales/{$documentId}/refunds", $refundPayload)
         ->assertCreated()
         ->assertJsonPath('data.total', '20.00')
-        ->assertJsonPath('data.fiscal_status', 'credit_note_required');
+        ->assertJsonPath('data.fiscal_status', 'not_permitted');
     $this->withHeaders($headers)->postJson("/api/pos/sales/{$documentId}/refunds", $refundPayload)
         ->assertCreated()
         ->assertHeader('Idempotency-Replayed', 'true')
@@ -630,6 +633,70 @@ function posCashContext(): array
 
     return compact('company', 'user', 'warehouse', 'register', 'tax', 'product', 'partner', 'cash', 'transfer', 'card', 'term');
 }
+
+it('vincula la nota fiscal a una devolución POS sin repetir el inventario ni el efectivo', function (): void {
+    $context = posCashContext();
+    [$session, $headers] = openPosSession($this, $context, '20.00');
+    $payload = posSalePayload($context, $session, [['payment_method_id' => $context['cash']->id, 'amount' => '30.00']], '10.00');
+    $payload['partner_id'] = $context['partner']->id;
+    $payload['is_final_consumer'] = false;
+    $payload['items'][0]['quantity'] = '3';
+    $sale = $this->withHeaders($headers)->postJson('/api/pos/sales', $payload)->assertAccepted();
+    $invoice = Document::query()->findOrFail($sale->json('data.document.id'));
+    $invoice->update(['status' => 'authorized', 'sri_status' => 'authorized']);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $refund = $this->withHeaders($headers)->postJson("/api/pos/sales/{$invoice->id}/refunds", [
+        'cash_session_id' => $session->id, 'payment_method_id' => $context['cash']->id, 'reason' => 'Devolución identificada',
+        'restock' => true, 'items' => [['document_item_id' => $invoice->items->first()->id, 'quantity' => '1']],
+    ])->assertCreated()->assertJsonPath('data.fiscal_status', 'credit_note_required');
+    $stockAfterReturn = (string) Inventory::query()->where('product_id', $context['product']->id)->sum('stock');
+    $cashAfterReturn = app(CashSessionService::class)->expectedCash($session);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $noteId = $this->withHeaders($headers)->postJson('/api/credit-notes', [
+        'original_document_id' => $invoice->id, 'pos_refund_id' => $refund->json('data.id'),
+        'kind' => 'return', 'reason' => 'Devolución identificada', 'restock' => true, 'items' => [],
+    ])->assertAccepted()->assertJsonPath('data.restock', false)->json('data.id');
+    $note = Document::query()->findOrFail($noteId);
+    $note->update(['status' => 'authorized', 'sri_status' => 'authorized']);
+    $service = app(CreditNoteSettlementService::class);
+    $service->applyAuthorized($note);
+    $service->applyAuthorized($note);
+    expect((string) Inventory::query()->where('product_id', $context['product']->id)->sum('stock'))->toBe($stockAfterReturn)
+        ->and((string) app(CashSessionService::class)->expectedCash($session))->toBe((string) $cashAfterReturn)
+        ->and(PosRefund::query()->findOrFail($refund->json('data.id'))->fiscal_status)->toBe('credit_note_issued')
+        ->and((string) $service->available($note))->toBe('0.00')
+        ->and(CashMovement::query()->where('type', 'refund')->count())->toBe(1);
+});
+
+it('registra el reembolso de una nota independiente y lo concilia en el cierre de caja', function (): void {
+    $context = posCashContext();
+    [$session, $headers] = openPosSession($this, $context, '20.00');
+    $payload = posSalePayload($context, $session, [['payment_method_id' => $context['cash']->id, 'amount' => '30.00']], '10.00');
+    $payload['partner_id'] = $context['partner']->id;
+    $payload['is_final_consumer'] = false;
+    $payload['items'][0]['quantity'] = '3';
+    $sale = $this->withHeaders($headers)->postJson('/api/pos/sales', $payload)->assertAccepted();
+    $invoice = Document::query()->findOrFail($sale->json('data.document.id'));
+    $invoice->update(['status' => 'authorized', 'sri_status' => 'authorized']);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $id = $this->withHeaders($headers)->postJson('/api/credit-notes', [
+        'original_document_id' => $invoice->id, 'kind' => 'return', 'reason' => 'Devolución sin reintegro',
+        'items' => [['document_item_id' => $invoice->items->first()->id, 'quantity' => '1']],
+    ])->assertAccepted()->json('data.id');
+    $note = Document::query()->findOrFail($id);
+    $note->update(['status' => 'authorized', 'sri_status' => 'authorized']);
+    app(CreditNoteSettlementService::class)->applyAuthorized($note);
+    $headers['Idempotency-Key'] = (string) Str::uuid();
+    $this->withHeaders($headers)->postJson("/api/credit-notes/{$id}/refund", [
+        'amount' => '10.00', 'payment_method_id' => $context['cash']->id, 'cash_session_id' => $session->id,
+    ])->assertCreated()->assertJsonPath('data.available_credit', '0.00');
+    $report = app(CashSessionService::class)->report($session);
+    expect($report['expected_cash'])->toBe('40.00')
+        ->and($report['collected_total'])->toBe('20.00')
+        ->and($report['sales_total'])->toBe('20.00')
+        ->and($report['credit_total'])->toBe('0.00')
+        ->and($report['payments_by_method']['Efectivo'])->toBe('20.00');
+});
 
 function posCashHeaders(User $user): array
 {

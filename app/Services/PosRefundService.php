@@ -62,6 +62,10 @@ final readonly class PosRefundService
                 if (! $item) {
                     throw new RuntimeException('Una línea seleccionada no pertenece a la venta.');
                 }
+                if (DocumentItem::query()->where('original_document_item_id', $item->id)
+                    ->whereHas('document', fn ($q) => $q->where('type', 'credit_note')->where('status', '!=', 'cancelled')->whereNull('pos_refund_id'))->exists()) {
+                    throw new RuntimeException('Esta línea ya tiene una nota de crédito. Procesa su saldo desde Notas de crédito para evitar un reembolso duplicado.');
+                }
 
                 $quantity = BigDecimal::of((string) $row['quantity'])->toScale(6, RoundingMode::HalfUp);
                 $alreadyReturned = BigDecimal::of((string) PosRefundItem::query()->where('document_item_id', $item->id)->sum('quantity'))->toScale(6, RoundingMode::HalfUp);
@@ -97,7 +101,7 @@ final readonly class PosRefundService
                 'payment_method_id' => $method->id,
                 'total' => (string) $total,
                 'status' => 'completed',
-                'fiscal_status' => 'credit_note_required',
+                'fiscal_status' => $sale->is_final_consumer ? 'not_permitted' : 'credit_note_required',
                 'reference' => $payload['reference'] ?? null,
                 'reason' => trim((string) $payload['reason']),
                 'restock' => (bool) $payload['restock'],

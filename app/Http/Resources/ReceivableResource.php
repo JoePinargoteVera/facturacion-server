@@ -19,6 +19,7 @@ final class ReceivableResource extends JsonResource
             'due_date' => $this->due_date?->toDateString(),
             'amount' => (float) $this->amount,
             'paid_amount' => (float) $this->paid_amount,
+            'credited_amount' => (float) $this->credited_amount,
             'balance' => (float) $this->balance,
             'status' => $this->status,
             'document' => $this->whenLoaded('document', fn (): array => [

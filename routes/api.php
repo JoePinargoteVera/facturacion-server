@@ -2,14 +2,15 @@
 
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\BusinessNotificationController;
 use App\Http\Controllers\BusinessPolicyController;
-use App\Http\Controllers\Billing\BillingSetupController;
 use App\Http\Controllers\CashRegisterController;
 use App\Http\Controllers\CashSessionController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompanyInvitationController;
+use App\Http\Controllers\CreditNoteController;
 use App\Http\Controllers\CustomerPortalController;
 use App\Http\Controllers\ExpenseAttachmentController;
 use App\Http\Controllers\ExpenseCatalogController;
@@ -17,9 +18,9 @@ use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\ExpenseRecurrenceController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\InventoryCountController;
-use App\Http\Controllers\MobileOverviewController;
-use App\Http\Controllers\MailTestController;
 use App\Http\Controllers\InvoiceWorkflowController;
+use App\Http\Controllers\MailTestController;
+use App\Http\Controllers\MobileOverviewController;
 use App\Http\Controllers\OutgoingPaymentController;
 use App\Http\Controllers\PartnerController;
 use App\Http\Controllers\PayableController;
@@ -29,8 +30,8 @@ use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\PosController;
 use App\Http\Controllers\ProductController;
-use App\Http\Controllers\PromotionController;
 use App\Http\Controllers\ProductImageController;
+use App\Http\Controllers\PromotionController;
 use App\Http\Controllers\PurchaseAttachmentController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceivableController;
@@ -199,6 +200,24 @@ Route::middleware(['jwt', 'tenant'])->group(function () {
 
     Route::prefix('logs')->group(function () {
         Route::get('/', [AuditLogController::class, 'index'])->middleware('admin');
+    });
+
+    Route::prefix('credit-notes')->group(function () {
+        Route::get('/', [CreditNoteController::class, 'index'])->middleware('permission:documents.read');
+        Route::get('options', [CreditNoteController::class, 'options'])->middleware('permission:documents.read|documents.create');
+        Route::get('source/{document}', [CreditNoteController::class, 'source'])->middleware('permission:documents.create');
+        Route::post('preview', [CreditNoteController::class, 'preview'])->middleware('permission:documents.create');
+        Route::post('/', [CreditNoteController::class, 'store'])->middleware(['permission:documents.create', 'idempotency'])->name('credit-notes.store');
+        Route::get('{document}', [CreditNoteController::class, 'show'])->middleware('permission:documents.read');
+        Route::post('{document}/issue', [CreditNoteController::class, 'issue'])->middleware(['permission:documents.issue', 'idempotency'])->name('credit-notes.issue');
+        Route::post('{document}/discard', [CreditNoteController::class, 'discard'])->middleware(['permission:documents.cancel', 'idempotency'])->name('credit-notes.discard');
+        Route::get('{document}/receivables', [CreditNoteController::class, 'receivables'])->middleware('permission:payments.create');
+        Route::post('{document}/apply', [CreditNoteController::class, 'apply'])->middleware(['permission:payments.create', 'idempotency'])->name('credit-notes.apply');
+        Route::post('{document}/refund', [CreditNoteController::class, 'refund'])->middleware(['permission:payments.create', 'idempotency'])->name('credit-notes.refund');
+        Route::get('{document}/xml', [CreditNoteController::class, 'xml'])->middleware('permission:documents.read');
+        Route::get('{document}/ride-url', [InvoiceWorkflowController::class, 'rideUrl'])->middleware('permission:documents.read');
+        Route::get('{document}/ride', [InvoiceWorkflowController::class, 'ride'])->middleware('permission:documents.read');
+        Route::post('{document}/send-email', [InvoiceWorkflowController::class, 'sendEmail'])->middleware('permission:documents.send');
     });
 
     Route::prefix('invoices')->group(function () {

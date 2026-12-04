@@ -50,4 +50,9 @@ final class PosRefund extends Model
     {
         return $this->hasMany(PosRefundItem::class);
     }
+
+    public function creditNotes(): HasMany
+    {
+        return $this->hasMany(Document::class, 'pos_refund_id');
+    }
 }

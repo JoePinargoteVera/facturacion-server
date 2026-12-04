@@ -26,5 +26,5 @@ return [
     'print_kinds' => ['ticket', 'ride'],
     'print_widths_mm' => [58, 80],
     'refund_statuses' => ['completed', 'reversed'],
-    'refund_fiscal_statuses' => ['not_required', 'credit_note_required', 'credit_note_issued'],
+    'refund_fiscal_statuses' => ['not_required', 'not_permitted', 'credit_note_required', 'credit_note_issued'],
 ];

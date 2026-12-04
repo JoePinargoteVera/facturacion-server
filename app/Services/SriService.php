@@ -13,7 +13,9 @@ use App\Models\SriLog;
 use App\Models\SriProcess;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use DOMDocument;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
 use SoapClient;
@@ -29,6 +31,9 @@ class SriService
         private InvoiceSnapshotService $snapshotService,
         private FinalConsumerInvoicePolicy $finalConsumerPolicy,
         private InvoiceDeliveryService $invoiceDeliveryService,
+        private CreditNoteSettlementService $creditNotes,
+        private CreditNoteXmlValidator $creditNoteValidator,
+        private SriEndpointResolver $endpoints,
     ) {}
 
     public function process(Document $doc, ?SriProcess $process = null): Document
@@ -46,6 +51,7 @@ class SriService
         );
 
         if ($doc->status === DocumentStatus::Authorized->value || $doc->sri_status === 'authorized') {
+            $this->creditNotes->applyAuthorized($doc);
             $this->updateProcess($process, SriPipelineState::Authorized, 'completed', true);
 
             return $doc;
@@ -66,7 +72,13 @@ class SriService
                 $reception = $this->parseReceptionResponse($receptionRaw);
                 $this->logStep($doc, 'sri_reception', ['access_key' => $doc->access_key], $reception['raw'], $reception['estado']);
 
-                if ($reception['estado'] !== 'RECIBIDA') {
+                $registeredKey = false;
+                array_walk_recursive($reception['raw'], static function ($value, $key) use (&$registeredKey): void {
+                    if ($key === 'identificador' && (string) $value === '43') {
+                        $registeredKey = true;
+                    }
+                });
+                if ($reception['estado'] !== 'RECIBIDA' && ! $registeredKey) {
                     $doc->forceFill([
                         'sri_status' => 'rejected',
                         'sri_response' => $reception['raw'],
@@ -198,9 +210,9 @@ class SriService
         $preparedItems = $this->prepareItemsForXml($doc);
         // dd($doc, $buyerData, $preparedItems);
 
-        return view('xml.invoice', [
+        $xml = view($doc->type === 'credit_note' ? 'xml.credit-note' : 'xml.invoice', [
             'doc' => $doc,
-            'environmentCode' => $this->resolveEnvironmentCode((string) $doc->company->environment),
+            'environmentCode' => $doc->sriEnvironmentCode() ?? $this->resolveEnvironmentCode((string) $doc->company->environment),
             'establishment' => $establishment,
             'emissionPoint' => $emissionPoint,
             'buyerIdentificationType' => $buyerData['type'],
@@ -213,6 +225,11 @@ class SriService
             'details' => $preparedItems['details'],
             'taxTotals' => $preparedItems['taxTotals'],
         ])->render();
+        if ($doc->type === 'credit_note') {
+            $this->creditNoteValidator->validate($xml);
+        }
+
+        return $xml;
     }
 
     public function signXml(Document $doc, string $xml): string
@@ -224,16 +241,22 @@ class SriService
 
         $signerMaterial = $this->companyCertificateService->resolveSignerMaterialForCompany((string) $doc->company_id);
 
-        return $this->xmlSigner->sign($xml, $signerMaterial);
+        $signed = $this->xmlSigner->sign($xml, $signerMaterial);
+        if ($doc->type === 'credit_note') {
+            $this->creditNoteValidator->validate($signed);
+        }
+
+        return $signed;
     }
 
     public function send(string $xml): mixed
     {
-        $wsdlRecepcion = (string) config('services.sri.wsdl_recepcion');
-        if ($wsdlRecepcion === '') {
-            throw new RuntimeException('No se ha configurado services.sri.wsdl_recepcion.');
+        $document = new DOMDocument;
+        if (! $document->loadXML($xml, LIBXML_NONET)) {
+            throw new RuntimeException('El comprobante a transmitir no contiene XML válido.');
         }
-
+        $environment = trim($document->getElementsByTagName('ambiente')->item(0)?->textContent ?? '');
+        $wsdlRecepcion = $this->endpoints->resolve('recepcion', $environment);
         $client = $this->buildSoapClient($wsdlRecepcion);
 
         // dd(base64_encode($xml));
@@ -244,10 +267,7 @@ class SriService
 
     public function authorize(string $accessKey): mixed
     {
-        $wsdlAutorizacion = (string) config('services.sri.wsdl_autorizacion');
-        if ($wsdlAutorizacion === '') {
-            throw new RuntimeException('No se ha configurado services.sri.wsdl_autorizacion.');
-        }
+        $wsdlAutorizacion = $this->endpoints->resolve('autorizacion', substr($accessKey, 23, 1));
 
         $client = $this->buildSoapClient($wsdlAutorizacion);
 
@@ -261,15 +281,24 @@ class SriService
         if ($authorization['estado'] === 'AUTORIZADO') {
             $authorizationDate = $this->parseAuthorizationDate($authorization['authorization']);
 
-            $doc->forceFill([
-                'sri_status' => 'authorized',
-                'sri_response' => $authorization['raw'],
-                'sri_authorization_date' => $authorizationDate ?? now(),
-            ]);
-            $this->stateMachine->transition($doc, DocumentStatus::Authorized, 'Comprobante autorizado por el SRI.');
-
-            $this->invoiceService->syncAuthorizedInvoiceSequence($doc);
-            $this->invoiceDeliveryService->queueAutomatic($doc->refresh());
+            DB::transaction(function () use ($doc, $authorization, $authorizationDate): void {
+                if ($doc->original_document_id) {
+                    Document::query()->whereKey($doc->original_document_id)->lockForUpdate()->firstOrFail();
+                }
+                $locked = Document::query()->whereKey($doc->id)->lockForUpdate()->firstOrFail();
+                if ($locked->status !== DocumentStatus::Authorized->value) {
+                    $locked->forceFill([
+                        'sri_status' => 'authorized',
+                        'sri_response' => $authorization['raw'],
+                        'sri_authorization_date' => $authorizationDate ?? now(),
+                    ]);
+                    $this->stateMachine->transition($locked, DocumentStatus::Authorized, 'Comprobante autorizado por el SRI.');
+                }
+                $this->creditNotes->applyAuthorized($locked);
+                $this->invoiceService->syncAuthorizedInvoiceSequence($locked);
+                $this->invoiceDeliveryService->queueAutomatic($locked->refresh());
+            }, 3);
+            $doc->refresh();
 
             return;
         }
@@ -392,7 +421,7 @@ class SriService
     {
         return Sequence::query()
             ->where('company_id', $doc->company_id)
-            ->where('document_type', 'invoice')
+            ->where('document_type', $doc->type)
             ->where('active', true)
             ->first();
     }

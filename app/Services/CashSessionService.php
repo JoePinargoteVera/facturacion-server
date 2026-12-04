@@ -9,6 +9,7 @@ use App\Domain\Cash\CashSessionStatus;
 use App\Models\CashMovement;
 use App\Models\CashRegister;
 use App\Models\CashSession;
+use App\Models\CreditNoteSettlement;
 use App\Models\Document;
 use App\Models\Payment;
 use App\Models\PosRefund;
@@ -167,6 +168,16 @@ final class CashSessionService
         );
     }
 
+    public function recordCreditNoteRefund(CashSession $session, Document $note, string $amount, User $actor, ?string $reference): CashMovement
+    {
+        $locked = $this->lockOperational($session);
+        if ($this->expectedCash($locked)->isLessThan($this->money($amount))) {
+            throw new RuntimeException('La caja no tiene efectivo esperado suficiente para este reembolso.');
+        }
+
+        return $this->createMovement($locked, CashMovementType::Refund, $amount, $actor, 'Reembolso de nota de crédito '.$note->number, $reference, $note);
+    }
+
     /** @param array<int, array{denomination: mixed, quantity: mixed}> $countBreakdown */
     public function close(
         CashSession $session,
@@ -285,6 +296,8 @@ final class CashSessionService
             ->where('status', 'completed')
             ->with('paymentMethod:id,name,type,affects_cash')
             ->get();
+        $creditRefunds = CreditNoteSettlement::query()->where('cash_session_id', $session->id)
+            ->where('kind', 'refund')->whereNull('pos_refund_id')->with('paymentMethod:id,name')->get();
 
         $sold = $documents->reduce(
             fn (BigDecimal $total, Document $document): BigDecimal => $total->plus($this->money($document->total)),
@@ -301,6 +314,10 @@ final class CashSessionService
         );
         $sold = $sold->minus($refunded);
         $collected = $collected->minus($refunded);
+        foreach ($creditRefunds as $creditRefund) {
+            $collected = $collected->minus((string) $creditRefund->amount);
+            $sold = $sold->minus((string) $creditRefund->amount);
+        }
         $byMethod = $payments->groupBy(fn (Payment $payment): string => $payment->paymentMethod?->name ?? $payment->method)
             ->map(fn ($rows): string => (string) $rows->reduce(function (BigDecimal $total, Payment $payment): BigDecimal {
                 $amount = $this->money($payment->amount);
@@ -314,6 +331,10 @@ final class CashSessionService
                 BigDecimal::zero()->toScale(2),
             );
             $byMethod[$method] = (string) $this->money($byMethod[$method] ?? 0)->minus($methodRefund);
+        }
+        foreach ($creditRefunds as $creditRefund) {
+            $method = $creditRefund->paymentMethod?->name ?? 'Reembolso';
+            $byMethod[$method] = (string) $this->money($byMethod[$method] ?? 0)->minus((string) $creditRefund->amount);
         }
         $credit = $sold->minus($collected);
         if ($credit->isNegative()) {

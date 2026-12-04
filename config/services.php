@@ -40,6 +40,10 @@ return [
         'environment' => env('SRI_ENVIRONMENT', 'test'),
         'wsdl_recepcion' => env('SRI_WSDL_RECEPCION'),
         'wsdl_autorizacion' => env('SRI_WSDL_AUTORIZACION'),
+        'endpoints' => [
+            'test' => ['recepcion' => env('SRI_TEST_WSDL_RECEPCION'), 'autorizacion' => env('SRI_TEST_WSDL_AUTORIZACION')],
+            'prod' => ['recepcion' => env('SRI_PROD_WSDL_RECEPCION'), 'autorizacion' => env('SRI_PROD_WSDL_AUTORIZACION')],
+        ],
         'emission_type' => env('SRI_EMISSION_TYPE', '1'),
         'obligado_contabilidad' => env('SRI_OBLIGADO_CONTABILIDAD', 'NO'),
         'default_payment_code' => env('SRI_DEFAULT_PAYMENT_CODE', '01'),

@@ -157,7 +157,9 @@ final class PosController extends Controller
             $refund = $service->refund($document, $request->validated(), $request->user(), (string) $request->header('Idempotency-Key'));
 
             return response()->json([
-                'message' => 'Devolución y reembolso registrados. Debe emitirse la nota de crédito correspondiente.',
+                'message' => $refund->fiscal_status === 'not_permitted'
+                    ? 'Devolución y reembolso registrados. La factura de consumidor final transmitida al SRI no admite nota de crédito.'
+                    : 'Devolución y reembolso registrados. Debe emitirse la nota de crédito correspondiente.',
                 'data' => (new PosRefundResource($refund))->resolve($request),
             ], 201);
         } catch (RuntimeException $exception) {

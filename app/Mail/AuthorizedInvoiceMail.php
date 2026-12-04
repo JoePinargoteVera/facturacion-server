@@ -23,7 +23,7 @@ class AuthorizedInvoiceMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Factura autorizada '.$this->document->number.' - '.$this->document->company?->name,
+            subject: ($this->document->type === 'credit_note' ? 'Nota de crédito autorizada ' : 'Factura autorizada ').$this->document->number.' - '.$this->document->company?->name,
         );
     }
 

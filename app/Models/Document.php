@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\Auditable;
 use App\Models\Concerns\BelongsToCompany;
 use Database\Factories\DocumentsFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -50,7 +51,36 @@ class Document extends Model
         'total' => 'decimal:2',
         'paid_amount' => 'decimal:2',
         'balance' => 'decimal:2',
+        'credited_amount' => 'decimal:2',
+        'credit_note_reference' => 'array',
+        'credit_note_restock' => 'boolean',
+        'credit_applied_at' => 'datetime',
     ];
+
+    public function sriEnvironmentCode(): ?string
+    {
+        if ($this->access_key !== null) {
+            return preg_match('/^[0-9]{23}([12])[0-9]{25}$/D', (string) $this->access_key, $matches) === 1
+                ? $matches[1]
+                : null;
+        }
+
+        return match (data_get($this->issued_snapshot, 'company.environment')) {
+            'test' => '1',
+            'prod' => '2',
+            default => null,
+        };
+    }
+
+    public function scopeInSriEnvironment(Builder $query, string $environmentCode): Builder
+    {
+        return $query->where(function (Builder $query) use ($environmentCode): void {
+            $query->whereRaw('LENGTH(access_key) = 49 AND SUBSTR(access_key, 24, 1) = ?', [$environmentCode])
+                ->orWhere(fn (Builder $legacy) => $legacy
+                    ->whereNull('access_key')
+                    ->where('issued_snapshot->company->environment', $environmentCode === '2' ? 'prod' : 'test'));
+        });
+    }
 
     public function company(): BelongsTo
     {
@@ -135,5 +165,25 @@ class Document extends Model
     public function posRefunds(): HasMany
     {
         return $this->hasMany(PosRefund::class);
+    }
+
+    public function originalDocument(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'original_document_id');
+    }
+
+    public function creditNotes(): HasMany
+    {
+        return $this->hasMany(self::class, 'original_document_id');
+    }
+
+    public function creditSettlements(): HasMany
+    {
+        return $this->hasMany(CreditNoteSettlement::class, 'credit_note_id');
+    }
+
+    public function linkedPosRefund(): BelongsTo
+    {
+        return $this->belongsTo(PosRefund::class, 'pos_refund_id');
     }
 }
